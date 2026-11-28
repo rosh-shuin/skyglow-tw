@@ -336,28 +336,62 @@ def ensure_cwa(ctx: Context) -> dict:
                                  (st["station_id"], st["ts"], st["source"], db.dumps(st["data"])))
     if stations:
         db.set_meta(ctx.conn, "cwa_obs_status", db.dumps({"fetched_at": ctx.now, "stations": len(stations), "sites": picked}))
-    ds = cfg.get("township_dataset", "F-D0047-089")
     last = latest_ok(ctx.conn, "cwa_town", s.home)
     if last is None or ctx.now - last["fetched_at"] >= float(cfg.get("township_refresh_hours", 6)) * 3600 - 600:
-        try:
-            towns = cwa.parse_township(ctx.transport.get_json(cwa.api_url(ds), {"Authorization": key, "format": "JSON"}))
-            mapped = {}
-            for site in s.active_sites:
-                k = cwa.township_for(towns, site, (cfg.get("townships") or {}).get(site.id))
-                if k is not None:
-                    mapped[site.id] = {"county": k[0], "town": k[1], **towns[k]}
-            if not mapped:
-                raise ValueError(f"no township of the configured sites found among {len(towns)} locations")
-            om.record(ctx.conn, s.home, "cwa_town", cwa.api_url(ds), ["cwa"], [ds], 3,
-                      [om.Point(*x.key) for x in s.active_sites], [mapped], ctx.now, 0.0, "ok", ds)
-            db.set_meta(ctx.conn, "cwa_town_status", db.dumps({"fetched_at": ctx.now, "locations": len(towns),
-                                                               "sites": {k: f"{v['county'] or ''}{v['town']}" for k, v in mapped.items()}}))
+        mapped, status = township_forecasts(ctx, cwa, cfg, key)
+        if mapped:
+            used = sorted({v["dataset"] for v in mapped.values()})
+            om.record(ctx.conn, s.home, "cwa_town", cwa.api_url(used[0]), ["cwa"], used, 3,
+                      [om.Point(*x.key) for x in s.active_sites], [mapped], ctx.now, 0.0, "ok", ",".join(used))
             last = latest_ok(ctx.conn, "cwa_town", s.home)
-        except Exception as exc:
-            ctx.note(f"cwa {ds}: {type(exc).__name__}: {str(exc)[:160]}")
+        db.set_meta(ctx.conn, "cwa_town_status", db.dumps({"fetched_at": ctx.now, **status}))
     if last is not None:
         out["town"] = om.load_body(last["path"], s.home)["payloads"][0]
     return out
+
+
+def township_forecasts(ctx: Context, cwa, cfg: dict, key: str) -> tuple[dict, dict]:
+    """Each site's township from its county's own dataset; a dataset that answers with another county is not used."""
+    from .mathutil import haversine_km
+
+    s = ctx.settings
+    townships = cfg.get("townships") or {}
+    datasets = {cwa.norm_name(k): v for k, v in (cfg.get("township_datasets") or {}).items()}
+    mapped: dict = {}
+    sites: dict = {}
+    errors: dict = {}
+    cache: dict = {}
+    for site in s.active_sites:
+        want = townships.get(site.id)
+        if not want:
+            continue
+        county = cwa.norm_name(want.get("county"))
+        ds = datasets.get(county)
+        if not ds:
+            errors[site.id] = f"no township dataset configured for {county}"
+            continue
+        if ds not in cache:
+            try:
+                cache[ds] = cwa.parse_township(ctx.transport.get_json(cwa.api_url(ds), {"Authorization": key, "format": "JSON"}))
+            except Exception as exc:
+                cache[ds] = exc
+                ctx.note(f"cwa {ds}: {type(exc).__name__}: {str(exc)[:160]}")
+        towns = cache[ds]
+        if isinstance(towns, Exception):
+            errors[site.id] = f"{ds}: {type(towns).__name__}"
+            continue
+        k = cwa.township_for(towns, site, want)
+        if k is None:
+            seen = sorted({cwa.norm_name(c) for c, _ in towns})[:3]
+            errors[site.id] = f"{ds} has no {county}{want.get('town')} (it lists {'、'.join(seen) or 'nothing'})"
+            ctx.note(f"cwa township: {errors[site.id]}")
+            continue
+        d = towns[k]
+        dist = (round(haversine_km(site.lat, site.lon, d["lat"], d["lon"]), 1)
+                if d["lat"] is not None and d["lon"] is not None else None)
+        mapped[site.id] = {"county": k[0], "town": k[1], "dataset": ds, "distance_km": dist, **d}
+        sites[site.id] = f"{k[0] or ''}{k[1]}" + (f"（預報點距 {dist:.0f} km）" if dist is not None else "")
+    return mapped, {"sites": sites, "errors": errors, "datasets": sorted(k for k, v in cache.items() if not isinstance(v, Exception))}
 
 
 def _last_meteoblue(conn, site_id: str, home=None):

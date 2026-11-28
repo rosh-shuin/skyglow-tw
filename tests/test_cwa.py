@@ -393,3 +393,48 @@ def test_failed_wrf_run_is_not_retried_every_hour(env, monkeypatch):
     assert len(tries) == 1 and "not retried" in ctx2.background["cwa_wrf"]["error"]
     conn.close()
 
+
+def _county_payload(county: str, towns: list[tuple[str, float, float]]) -> dict:
+    t0 = "2026-11-28T15:00:00+08:00"
+    return {"records": {"Locations": [{"LocationsName": county, "Location": [
+        {"LocationName": name, "Latitude": str(lat), "Longitude": str(lon), "WeatherElement": [
+            {"ElementName": "3小時降雨機率", "Time": [{"StartTime": t0, "EndTime": "2026-11-28T18:00:00+08:00",
+                                                   "ElementValue": [{"ProbabilityOfPrecipitation": "30"}]}]}]}
+        for name, lat, lon in towns]}]}}
+
+
+def test_township_forecast_comes_from_each_countys_own_dataset(env, monkeypatch):
+    """F-D0047-089 turned out to be county level (22 locations); each county has its own township dataset, and a
+    dataset that answers with another county must not be used."""
+    from skyglow import pipeline, settings as settings_mod
+    from skyglow.ingest.transport import TransportError
+
+    s = settings_mod.load()
+    answers = {
+        "F-D0047-021": _county_payload("南投縣", [("埔里鎮", 23.97, 120.96), ("仁愛鄉", 24.03, 121.13)]),
+        "F-D0047-069": _county_payload("新北市", [("八里區", 25.15, 121.40)]),
+        "F-D0047-037": _county_payload("台東縣", [("成功鎮", 23.10, 121.38)]),   # spelled with 台
+        "F-D0047-061": _county_payload("基隆市", [("仁愛區", 25.13, 121.74)]),   # a wrong dataset id
+    }
+    asked = []
+
+    class T:
+        calls: list = []
+
+        def get_json(self, url, params):
+            ds = url.rsplit("/", 1)[1]
+            asked.append(ds)
+            if ds not in answers:
+                raise TransportError("HTTP 404")
+            return answers[ds]
+
+    cfg = s.models["providers"]["cwa"]
+    ctx = pipeline.Context(s, db.connect(s.db_path), timeutil.now_ts(), T())
+    mapped, status = pipeline.township_forecasts(ctx, cwa, cfg, "key")
+    assert set(mapped) == {"wuling", "bali_ferry", "sanxiantai"}
+    assert mapped["wuling"]["town"] == "仁愛鄉" and mapped["wuling"]["dataset"] == "F-D0047-021"
+    assert mapped["wuling"]["distance_km"] > 10  # the township office, not the mountain top
+    assert "預報點距" in status["sites"]["wuling"]
+    assert "基隆市" in status["errors"]["datun"] and "F-D0047-029" in status["errors"]["taiping_skybridge"]
+    assert sorted(asked) == sorted(set(asked)) and "F-D0047-089" not in asked
+

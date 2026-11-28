@@ -521,12 +521,19 @@ def _elements(elems: list) -> dict:
     return series
 
 
+def norm_name(name: str | None) -> str:
+    """CWA spells 臺/台 both ways (the county-level dataset said 台灣); compare names in one spelling."""
+    return (name or "").strip().replace("台", "臺")
+
+
 def township_for(town_data: dict, site, mapping: dict | None) -> tuple | None:
     """The township a site belongs to: the configured (county, town) if given, else the nearest township office."""
     if mapping:
+        want_town, want_county = norm_name(mapping.get("town")), norm_name(mapping.get("county"))
         for key in town_data:
-            if key[1] == mapping.get("town") and (not mapping.get("county") or key[0] == mapping.get("county")):
+            if norm_name(key[1]) == want_town and (not want_county or norm_name(key[0]) == want_county):
                 return key
+        return None
     best = None
     for key, d in town_data.items():
         if d["lat"] is None or d["lon"] is None:

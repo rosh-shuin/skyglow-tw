@@ -102,11 +102,21 @@ providers:
   cwa:                           # 氣象署開放資料 API（測站觀測、鄉鎮預報），需 CWA_API_KEY
     api_key_env: CWA_API_KEY
     obs_datasets: [O-A0003-001, O-A0001-001]
-    township_dataset: F-D0047-089
+    # 鄉鎮天氣預報（未來 3 天、逐 3 小時）每個縣市一個資料集。F-D0047-089 是全臺 22 縣市層級，不是鄉鎮
+    # （2026-11-28 實際只回傳 22 個地點）。編號規則：縣市依 宜蘭、桃園、新竹縣、苗栗、彰化、南投、雲林、嘉義縣、屏東、
+    # 臺東、花蓮、澎湖、基隆、新竹市、嘉義市、臺北市、高雄、新北、臺中、臺南、連江、金門 排列，第 k 個縣市的 3 天預報
+    # 是 F-D0047-(4k-3)、1 週是 F-D0047-(4k-1)；data.gov.tw 上 桃園 007、基隆 051、高雄 067、臺中 075、金門 087
+    # 的 1 週資料集都合這個規則。下面五個由規則推得，程式會檢查回傳的縣市名稱，對不上就報錯、不使用。
+    township_datasets:
+      南投縣: F-D0047-021
+      嘉義縣: F-D0047-029
+      臺東縣: F-D0047-037
+      臺北市: F-D0047-061
+      新北市: F-D0047-069
     township_refresh_hours: 6
     station_radius_km: 20
     obs_max_lead_hours: 3
-    townships:                   # 觀測點所屬鄉鎮；沒列的取最近的鄉鎮公所
+    townships:                   # 觀測點所屬鄉鎮；預報代表點是鄉鎮公所，山上的觀測點可能差很遠（網頁會顯示距離）
       bali_ferry: {county: 新北市, town: 八里區}
       sanxiantai: {county: 臺東縣, town: 成功鎮}
       taiping_skybridge: {county: 嘉義縣, town: 梅山鄉}

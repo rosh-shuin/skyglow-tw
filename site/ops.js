@@ -234,6 +234,7 @@
       bg.cwa_key ? null : h("p", { class: "meta" }, "沒有設定 CWA_API_KEY：測站觀測與鄉鎮預報暫停。"),
       obsSites.length ? h("details", {}, h("summary", {}, `氣象署測站（${obs.stations} 站，${(obs.fetched_local || "").slice(11, 16)}）`), h("ul", {}, obsSites)) : null,
       town.sites ? h("p", { class: "meta" }, `鄉鎮預報：${Object.entries(town.sites).map(([k, v]) => `${k}→${v}`).join("、")}`) : null,
+      town.errors && Object.keys(town.errors).length ? h("p", { class: "meta" }, `鄉鎮預報沒取得：${Object.entries(town.errors).map(([k, v]) => `${k}（${v}）`).join("、")}`) : null,
       h("h4", {}, "校準加入背景特徵"), h("ul", {}, aux));
   }
 
