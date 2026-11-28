@@ -1,0 +1,36 @@
+name: test
+# Runs the offline tests on every push, so a missing or broken file shows up minutes after the push
+# instead of failing the next hourly run.
+on:
+  push:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "config/**"
+      - "site/**"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skyglow-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+      - name: Test
+        run: python -m pytest -q
