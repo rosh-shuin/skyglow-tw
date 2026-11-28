@@ -113,8 +113,9 @@ function header(d) {
   }
   if (d.issue_time) {
     const age = (Date.now() - Date.parse(d.issue_time)) / 60000;
-    when.replaceChildren(el("strong", {}, `${md(d.issue_time)} ${hm(d.issue_time)}`), " 發布（台北時間）",
-      age > STALE_MIN ? el("span", { class: "stale" }, `　已經 ${Math.round(age / 60)} 小時沒有更新`) : null);
+    when.replaceChildren(...[el("strong", {}, `${md(d.issue_time)} ${hm(d.issue_time)}`), " 發布（台北時間）",
+      age > STALE_MIN ? el("span", { class: "stale" }, `　已經 ${Math.round(age / 60)} 小時沒有更新`) : null]
+      .filter(Boolean));
   } else {
     when.textContent = "目前沒有已發布的預報";
   }
@@ -280,7 +281,7 @@ function phenomenon(d) {
       : el("p", { class: "meta" }, "這個分區沒有攝影點。")));
   const missing = (d.no_terrain || []).length
     ? el("p", { class: "meta" }, `地形資料還沒算好、這一輪沒有預報：${d.no_terrain.join("、")}`) : null;
-  main.replaceChildren(nav, keyBlock(), missing, ...regions, accuracySection(d, ph));
+  main.replaceChildren(...[nav, keyBlock(), missing, ...regions, accuracySection(d, ph)].filter(Boolean));
 }
 
 /* ---------- accuracy ---------- */

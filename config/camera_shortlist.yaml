@@ -170,7 +170,7 @@ cameras:
   - site_id: s24137_121275
     kind: thb
     id: CCTV-26-014A-031-001
-    name: 合歡山武嶺亭（目前已啟用的那支）
+    name: 合歡山武嶺亭（2026-11-28 起停用）
     distance_km: 0.1
     bearing_deg: 90
     sky: 0.05
