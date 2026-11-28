@@ -1,9 +1,14 @@
 name: discover
 
-# Lists provincial-highway cameras near a site. Writes candidates.json (no raw images; an encrypted thumbnail
-# only if SKYGLOW_VIEW_KEY is set) to the "skyglow-state" release; the next hourly run shows it on the web page.
+# Lists provincial-highway cameras near the sites, fetches one picture from each to check it works and whether it
+# shows sky. Writes candidates.json (no raw images; an encrypted thumbnail only if SKYGLOW_VIEW_KEY is set) to the
+# "skyglow-state" release, then starts the hourly job so the list appears on the 判讀與資料 page within minutes.
+# Runs by itself every day at 12:07 Taipei time (daylight, so the sky check means something).
 
 on:
+  schedule:
+    - cron: "7 12 * * *"
+      timezone: "Asia/Taipei"
   workflow_dispatch:
     inputs:
       site:
@@ -16,7 +21,7 @@ on:
         required: false
       radius_km:
         description: "Search radius (km)"
-        default: "8"
+        default: "15"
         required: true
 
 concurrency:
@@ -25,6 +30,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 defaults:
   run:
@@ -38,10 +44,11 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/src
       PYTHONUTF8: "1"
       GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
       SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
       SITE: ${{ inputs.site }}
       AROUND: ${{ inputs.around }}
-      RADIUS: ${{ inputs.radius_km }}
+      RADIUS: ${{ inputs.radius_km || '15' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,3 +67,6 @@ jobs:
           python -m skyglow.cameras discover "${args[@]}"
       - name: Publish candidates
         run: python -m skyglow.state put "$SKYGLOW_HOME/camera_candidates.json" --name candidates.json
+      - name: Show the list on the web page now
+        continue-on-error: true
+        run: gh workflow run hourly.yml --ref "${{ github.ref_name }}"

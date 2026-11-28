@@ -83,6 +83,15 @@ jobs:
         run: |
           python -m skyglow.state get candidates.json "$SKYGLOW_HOME/camera_candidates.json"
           python -m skyglow.publish
+      - name: Find cameras when there is no candidate list yet
+        # first run after an upgrade; afterwards discover.yml refreshes the list every day at 12:07
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: |
+          h=$(TZ=Asia/Taipei date +%H)
+          if [ ! -s "$SKYGLOW_HOME/camera_candidates.json" ] && [ "$h" -ge 9 ] && [ "$h" -le 16 ]; then
+            gh workflow run discover.yml --ref "${{ github.ref_name }}" -f radius_km=15
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/skyglow/site_build
