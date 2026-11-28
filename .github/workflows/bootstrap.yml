@@ -53,12 +53,16 @@ jobs:
         id: pull
         run: python -m skyglow.state pull
       - name: Check live data sources (fails if no forecast model is usable)
+        id: preflight
         run: python -m skyglow.preflight
-      - name: Replay archived model runs
-        run: |
-          if [ -n "$START" ]; then python -m skyglow.backfill --start "$START"; else python -m skyglow.backfill --days "$DAYS"; fi
+      # The live forecast goes first: the replay spends whatever Open-Meteo budget is left (minus a reserve for the
+      # next hourly runs), and the other order once left the first forecast with no budget at all.
       - name: First live forecast
         run: python -m skyglow.run_hourly
+      - name: Replay archived model runs
+        if: always() && steps.preflight.outcome == 'success'
+        run: |
+          if [ -n "$START" ]; then python -m skyglow.backfill --start "$START"; else python -m skyglow.backfill --days "$DAYS"; fi
       - name: Save state
         if: always() && steps.pull.outcome == 'success'
         run: python -m skyglow.state push --backup
