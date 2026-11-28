@@ -1,14 +1,20 @@
 name: hourly
 
+# Hourly forecast. GitHub's schedule is best effort: in this repository it did not fire once between the first upload
+# (2026-11-28 11:19) and 20:58 Taipei time, and that run came 41 minutes late. So the schedule has three slots an
+# hour, an outside scheduler can call workflow_dispatch as well (README, 「每小時自動執行」), and the guard job skips the
+# run when this clock hour already has a successful or running forecast. Duplicate triggers cost a few seconds.
+
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "7,27,47 * * * *"
       timezone: "Asia/Taipei"
   workflow_dispatch:
-
-concurrency:
-  group: skyglow-state
-  cancel-in-progress: false
+    inputs:
+      force:
+        description: "Run even if this hour already has a forecast"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,9 +27,51 @@ defaults:
     shell: bash
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Has this hour already been done?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/hourly.yml/runs"
+          start=$(TZ=Asia/Taipei date +%Y-%m-%dT%H:00:00%z | sed 's/\(..\)$/:\1/')
+          since=$(date -u -d "$start" +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                 "$api?per_page=30&created=%3E%3D$since") || runs='{"workflow_runs":[]}'
+          # an earlier run of this hour that is still going, or whose forecast job really ran and succeeded
+          # (a run skipped by this guard also ends as "success", so its jobs are checked)
+          busy=$(echo "$runs" | jq --argjson me "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id < $me)
+                 | select(.status=="in_progress" or .status=="queued" or .status=="waiting")] | length')
+          for id in $(echo "$runs" | jq --argjson me "$GITHUB_RUN_ID" '.workflow_runs[] | select(.id < $me and .status=="completed" and .conclusion=="success") | .id'); do
+            ok=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" \
+                 | jq '[.jobs[] | select(.name=="forecast" and .conclusion=="success")] | length') || ok=0
+            busy=$(( busy + ${ok:-0} ))
+          done
+          echo "this hour started $since; earlier forecasts this hour that succeeded or are running: $busy"
+          if [ "$FORCE" != "true" ] && [ "${busy:-0}" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; else echo "skip=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Keep the schedule enabled
+        # GitHub disables scheduled workflows of a public repository after 60 days without activity; enabling the
+        # workflow through the API restarts that count, so no keep-alive commits are needed.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -s -o /dev/null -w "enable hourly.yml: HTTP %{http_code}\n" -X PUT -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/hourly.yml/enable" || true
+
   forecast:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
     runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
+    concurrency:
+      group: skyglow-state
+      cancel-in-progress: false
     env:
       PYTHONPATH: ${{ github.workspace }}/src
       PYTHONUTF8: "1"
@@ -32,8 +80,6 @@ jobs:
       METEOBLUE_API_KEY: ${{ secrets.METEOBLUE_API_KEY }}
       CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
       SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
-      METEOGRAMS_URL_TEMPLATE: ${{ vars.METEOGRAMS_URL_TEMPLATE }}
-      METEOGRAMS_TOKEN: ${{ secrets.METEOGRAMS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -55,19 +101,6 @@ jobs:
       - name: Save state
         if: always() && steps.pull.outcome == 'success'
         run: python -m skyglow.state push
-      - name: Keep the schedule alive
-        # In a public repository GitHub turns scheduled workflows off after 60 days without activity;
-        # the state lives in release assets, so this job never commits on its own.
-        if: github.event_name == 'schedule'
-        continue-on-error: true
-        run: |
-          last=$(git log -1 --format=%ct)
-          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
-            git config user.name "skyglow-bot"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -q --allow-empty -m "skyglow: keepalive (scheduled workflows stop after 60 days without activity)"
-            git push -q
-          fi
       - name: Share the capture plan
         run: python -m skyglow.state put "$SKYGLOW_HOME/capture_plan.json"
       - name: Anything to capture in the next 70 minutes?
@@ -81,17 +114,8 @@ jobs:
         run: gh workflow run capture.yml --ref "$REF" -f until="$UNTIL"
       - name: Build site
         run: |
-          python -m skyglow.state get candidates.json "$SKYGLOW_HOME/camera_candidates.json"
+          python -m skyglow.state get candidates.json "$SKYGLOW_HOME/camera_candidates.json" || true
           python -m skyglow.publish
-      - name: Find cameras when there is no candidate list yet
-        # first run after an upgrade; afterwards discover.yml refreshes the list every day at 12:07
-        if: github.event_name == 'schedule'
-        continue-on-error: true
-        run: |
-          h=$(TZ=Asia/Taipei date +%H)
-          if [ ! -s "$SKYGLOW_HOME/camera_candidates.json" ] && [ "$h" -ge 9 ] && [ "$h" -le 16 ]; then
-            gh workflow run discover.yml --ref "${{ github.ref_name }}" -f radius_km=15
-          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/skyglow/site_build

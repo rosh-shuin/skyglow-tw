@@ -150,6 +150,29 @@
   }
 
   /* ---------------- 系統狀態 ---------------- */
+  const KIND_NAME = { site_p: "剖面點", site_f: "地面點", path: "光路", aq: "氣溶膠", preflight: "事前檢查",
+    hc_site_p: "重播剖面點", hc_site_f: "重播地面點", hc_path: "重播光路", meteoblue: "meteoblue", cwa_wrf: "氣象署 WRF" };
+  function terrainLine(t) {
+    if (!t || !t.at) return null;
+    const src = t.sources || {};
+    const light = src.light || {};
+    return ["地形與燈光", `${t.computed ? "這一輪重算" : "沿用"}（${t16(t.computed_at_local)}）：海拔與地平線取自 AWS Terrain Tiles`
+      + `${src.tiles_fetched ? `（${src.tiles_fetched} 張圖磚）` : ""}；城市燈光取自 NASA ${light.layer || "VIIRS Black Marble"} ${light.time || ""}`
+      + (light.error ? `（失敗：${light.error}，琉璃光這一輪不計分）` : "")
+      + (t.sites != null ? `；有地形資料的座標 ${t.sites} 個` : "")
+      + (t.errors && Object.keys(t.errors).length ? `；讀不到的 ${Object.keys(t.errors).length} 個（不預報，6 小時後重試）：${Object.keys(t.errors).slice(0, 6).join("、")}` : "")];
+  }
+  function replayLine(r) {
+    if (!r || !r.at) return null;
+    const done = (r.days || []).filter((d) => d.predictions != null).map((d) => d.date.slice(5));
+    return ["歷史重播", `${t16(r.at_local)}：${done.length ? `重播 ${done.join("、")}` : "這一輪沒有重播"}，還剩 ${r.pending ?? "?"} 天`
+      + (r.sites != null ? `（有機場可比對的攝影點 ${r.sites} 個）` : "") + (r.stopped ? `；額度保留給即時預報，暫停：${r.stopped}` : "")
+      + (r.error ? `；錯誤：${r.error}` : "")];
+  }
+  function lagLine(l) {
+    if (!l || !l.lag_h) return null;
+    return ["模式發布延遲（實測）", Object.entries(l.lag_h).map(([k, v]) => `${k} ${v} 小時`).join("、")];
+  }
   function statusView(m, f) {
     const hl = m.health || {};
     const runs = (hl.recent_runs || []).map((r) => {
@@ -174,7 +197,12 @@
         ["資料產生時間", t16(m.generated_at)],
         ["最近一次預報", f && f.issue_time ? t16(f.issue_time) : "沒有已發布的預報"],
         ["近 7 天每小時執行", hl.hourly_success_7d == null ? "—" : `${Math.round(hl.hourly_success_7d * 100)}%（${hl.ok_hours_7d ?? 0}/${hl.expected_hours_7d ?? 0} 小時成功）`],
-        ["Open-Meteo 加權呼叫（24 小時）", m.budget ? `${m.budget.weighted_calls_24h} / ${m.budget.limit_per_day}` : "—"],
+        ["Open-Meteo 加權呼叫（24 小時）", m.budget ? `${m.budget.weighted_calls_24h} / ${m.budget.limit_per_day}`
+          + (m.budget.by_kind_24h ? `（${Object.entries(m.budget.by_kind_24h).map(([k, v]) => `${KIND_NAME[k] || k} ${v.weight}`).join("、")}）` : "") : "—"],
+        ["攝影點", m.sites_total != null ? `${m.sites_total} 個座標，已有地形資料 ${m.sites_active} 個` : "—"],
+        terrainLine(m.terrain),
+        replayLine(m.replay),
+        lagLine(m.model_lags),
         origins.length ? ["預測紀錄", origins.join("；")] : null
       ]),
       h("h3", {}, "最近的執行"),
@@ -202,8 +230,8 @@
     }
     const metarRows = Object.entries(o.metar_stations || {}).map(([site, list]) => h("tr", {},
       h("td", {}, sn(site)),
-      h("td", { class: "wrap" }, list.map((x) => `${x.icao}（${[x.distance_km != null ? `${x.distance_km} km` : null,
-        x.elev_m != null ? `標高 ${Math.round(x.elev_m)} m${x.elev_from === "config" ? "（設定值）" : ""}` : null].filter(Boolean).join("，")}）`).join("、"))));
+      h("td", { class: "wrap" }, list.map((x) => `${x.icao}${x.name ? ` ${x.name}` : ""}（${[x.distance_km != null ? `${x.distance_km} km` : null,
+        x.elev_m != null ? `標高 ${Math.round(x.elev_m)} m` : null].filter(Boolean).join("，")}）`).join("、"))));
     for (const [site, why] of Object.entries(o.no_metar || {})) {
       metarRows.push(h("tr", {}, h("td", {}, sn(site)), h("td", { class: "wrap meta" }, `不做機場條件比對：${why || "附近沒有可代表的機場"}`)));
     }
@@ -361,9 +389,8 @@
       h("td", {}, s.diff_ci && s.diff_ci.length ? `${s.diff_ci[0]} ~ ${s.diff_ci[1]}` : "")));
     const waiting = memberEntries.filter(([, s]) => !(s.n > 0)).map(([k, s]) =>
       `${MODEL[k] || k}：${s.since ? `從 ${s.since.slice(0, 16).replace("T", " ")} 開始記錄` : "還沒有記錄"}，有實際觀測標註的時窗都在那之前`);
-    const AUXN = { cwa_cloud: "鄉鎮預報雲量", cwa_pop: "鄉鎮預報降雨機率", cwa_rain: "鄉鎮預報降雨", obs_rh_down: "山下測站濕度", obs_rh_up: "山頂測站濕度" };
+    const AUXN = { obs_rh_down: "山下測站濕度", obs_rh_up: "山頂測站濕度" };
     const wrf = bg.cwa_wrf || {};
-    const town = bg.cwa_town || {};
     const auxRows = [];
     for (const [fam, a] of Object.entries((m.observations || {}).aux_eval || {})) {
       for (const [name, s] of Object.entries(a.features || {})) {
@@ -384,9 +411,7 @@
         ? `氣象署 WRF 3 km：初始時間 ${t16(wrf.init_local)}，雲量${wrf.cloud_source === "model" ? "取自模式" : "由濕度推估"}，預報時間 ${(wrf.hours || []).join("、")} 小時`
           + (wrf.download_s != null ? `；下載 ${wrf.files} 個檔 ${(wrf.bytes / 1e6).toFixed(0)} MB 花 ${wrf.download_s} 秒，解碼 ${wrf.extract_s} 秒（${wrf.grid_type || "?"} 格點 ${wrf.grid_points ? wrf.grid_points.toLocaleString() : "?"} 點）` : "")
         : `氣象署 WRF 3 km：${bg.cwa_wrf_error ? `沒有取得（${bg.cwa_wrf_error.error}）` : "這一輪沒有取得"}`),
-      bg.cwa_key ? null : h("p", { class: "meta" }, "沒有設定 CWA_API_KEY：測站觀測、鄉鎮預報與 30 天歷史都不會抓。"),
-      town.sites ? h("p", { class: "meta" }, `鄉鎮預報（${t16(town.fetched_local)}）：${Object.entries(town.sites).map(([k, v]) => `${sn(k)} ${v}`).join("、")}`) : null,
-      town.errors && Object.keys(town.errors).length ? h("p", { class: "meta err" }, `鄉鎮預報沒取得：${Object.entries(town.errors).map(([k, v]) => `${k}（${v}）`).join("、")}`) : null,
+      bg.cwa_key ? null : h("p", { class: "meta" }, "沒有設定 CWA_API_KEY：測站觀測與 30 天歷史都不會抓。"),
       h("h3", {}, "背景特徵和條件的關係（模型採用前的直接比對）"),
       auxRows.length ? table(["景觀", "特徵", "時窗", "較高一半時符合率", "較低一半時符合率", "分界值"], auxRows)
         : h("p", { class: "meta" }, (m.observations || {}).aux_since
@@ -579,7 +604,7 @@
   async function render() {
     let m, f, review, cands, sites;
     try {
-      [m, f, review, sites] = await Promise.all([json("data/metrics.json"), json("data/forecast.json").catch(() => null),
+      [m, f, review, sites] = await Promise.all([json("data/metrics.json"), json("data/overview.json").catch(() => null),
         json("data/review.json").catch(() => ({ items: [] })), json("data/sites.json").catch(() => [])]);
       cands = await json("data/candidates.json").catch(() => null);
     } catch (e) {

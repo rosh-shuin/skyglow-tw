@@ -8,6 +8,8 @@ COMPONENTS = ("sea", "light", "thickness", "dark")
 
 def compute(site, series, levels: list[int], sea_cfg: dict, cfg: dict, t: float, sun_alt: float,
             moon: tuple[float, float]) -> dict | None:
+    if site.light_index is None:  # no city-light data for this site: not scored rather than guessed
+        return None
     s = sea.compute(site, series, levels, sea_cfg, t)
     if s is None:
         return None
@@ -23,7 +25,7 @@ def compute(site, series, levels: list[int], sea_cfg: dict, cfg: dict, t: float,
         f_thick = sigmoid((thick - lo) / lo_s) * sigmoid((hi - thick) / hi_s)
     a0, a1, dmin = cfg["dark"]
     f_dark = ramp(sun_alt, a0, a1, dmin, 1.0)
-    light = site.light_index if site.light_index is not None else cfg["default_light_index"]
+    light = site.light_index
     comps = {"sea": s["score"] / 100.0, "light": light, "thickness": f_thick, "dark": f_dark}
     score = 100.0
     for k in COMPONENTS:

@@ -114,38 +114,54 @@ def parse(payloads: list, points: list[Point], variables: list[str], models: lis
     return out
 
 
+_PROCESS_RECENT: list[tuple[float, float]] = []   # requests of the last minute, shared by every Budget on the real clock
+
+
 class Budget:
     """Weighted Open-Meteo calls over the last minute, hour and day. `reserve_hour`/`reserve_day` are held back for
-    the live forecasts: the history replay uses them, so it can never spend what the next hourly run needs."""
+    the live forecasts: the history replay uses them, so it can never spend what the next hourly run needs.
+
+    `day_kinds` limits the daily count to fetches whose kind starts with one of these prefixes. The replay counts only
+    its own fetches against `per_day - reserve_day`, with the reserve set to what the live forecasts need in a day:
+    counting the live fetches of the past 24 hours as well would reserve them twice.
+
+    The per-minute record is shared by all budgets of the process that use the real clock, so the replay, which starts
+    seconds after the live fetches, cannot add a second minute's worth on top of them."""
 
     def __init__(self, conn, limits: dict, sleeper=time.sleep, clock=time.monotonic,
-                 reserve_hour: float = 0.0, reserve_day: float = 0.0):
+                 reserve_hour: float = 0.0, reserve_day: float = 0.0, day_kinds: tuple[str, ...] | None = None):
         self.conn = conn
         self.per_minute = float(limits.get("per_minute", 500))
         self.per_hour = float(limits.get("per_hour", 4000)) - float(reserve_hour)
         self.per_day = float(limits.get("per_day", 8000)) - float(reserve_day)
         self.reserved = (float(reserve_hour), float(reserve_day))
+        self.day_kinds = tuple(day_kinds) if day_kinds else None
         self.sleep = sleeper
         self.clock = clock
-        self.recent: list[tuple[float, float]] = []
+        self.recent: list[tuple[float, float]] = _PROCESS_RECENT if clock is time.monotonic else []
         self.pending = 0.0
 
-    def used_since(self, since: int) -> float:
-        row = self.conn.execute("SELECT COALESCE(SUM(weight), 0) FROM nwp_run WHERE fetched_at >= ?", (since,)).fetchone()
-        return float(row[0])
+    def used_since(self, since: int, kinds: tuple[str, ...] | None = None) -> float:
+        if not kinds:
+            row = self.conn.execute("SELECT COALESCE(SUM(weight), 0) FROM nwp_run WHERE fetched_at >= ?",
+                                    (since,)).fetchone()
+            return float(row[0])
+        return sum(float(r[1] or 0.0) for r in
+                   self.conn.execute("SELECT kind, weight FROM nwp_run WHERE fetched_at >= ?", (since,))
+                   if str(r[0]).startswith(kinds))
 
     def acquire(self, weight: float) -> None:
         if weight > self.per_minute:
             raise BudgetExceeded(f"single request weight {weight:.1f} exceeds per-minute limit")
         now = timeutil.now_ts()
         keep = " (the rest is kept for live forecasts)" if any(self.reserved) else ""
-        if self.used_since(now - 86400) + self.pending + weight > self.per_day:
+        if self.used_since(now - 86400, self.day_kinds) + self.pending + weight > self.per_day:
             raise BudgetExceeded("daily weighted-call budget reached" + keep)
         if self.used_since(now - 3600) + self.pending + weight > self.per_hour:
             raise BudgetExceeded("hourly weighted-call budget reached" + keep)
         while True:
             t = self.clock()
-            self.recent = [(ts, w) for ts, w in self.recent if t - ts < 60]
+            self.recent[:] = [(ts, w) for ts, w in self.recent if t - ts < 60]
             if sum(w for _, w in self.recent) + weight <= self.per_minute:
                 break
             self.sleep(max(1.0, 61 - (t - self.recent[0][0])))

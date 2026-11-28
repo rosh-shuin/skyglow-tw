@@ -1,6 +1,6 @@
 """Camera registry: discovery of official CCTV near each site, one-time approval, URL refresh.
 
-    python -m skyglow.cameras discover [--radius-km 8] [--site wuling] [--around 24.13,121.27]
+    python -m skyglow.cameras discover [--radius-km 3] [--site s24137_121275] [--around 24.13,121.27]
     python -m skyglow.cameras approve CCTV-26-014A-031-001 --site wuling --use SEA,GLAZE,FIRE_SR
     python -m skyglow.cameras list
     python -m skyglow.cameras remove CCTV-26-014A-031-001
@@ -199,7 +199,7 @@ def candidate_uses(site, score: float | None, mean_v: float | None, sun_alt: flo
     if score < 0.25:
         return [], "畫面上方看不到天空：多半只拍路面"
     out = [p for p in FIRE if p in site.phenomena]
-    out += [p for p in ("SEA", "GLAZE") if p in site.phenomena and site.elev_m >= 500]
+    out += [p for p in ("SEA", "GLAZE") if p in site.phenomena]
     return out, "看得到天空；請確認方向：朝西才留日落、朝東才留朝燒，看得到山谷才留雲海、看得到山下燈光才留琉璃光"
 
 
@@ -217,7 +217,7 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
     if around:
         lat, lon = around
         targets.append(("around", lat, lon, None))
-    for site in settings.active_sites:
+    for site in settings.sites:  # only coordinates are needed, so terrain attributes need not exist yet
         if site_ids and site.id not in site_ids:
             continue
         targets.append((site.id, site.lat, site.lon, site))

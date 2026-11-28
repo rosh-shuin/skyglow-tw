@@ -6,9 +6,9 @@ from the dataset page (data.gov.tw 58977: 15 km and 3 km WRF, 0-84 h, GRIB2, eve
 reads the bucket; the variables inside the files are not documented, so `extract` looks fields up by their WMO
 GRIB2 codes and records what it found.
 
-Station observations (O-A0003-001 every 10 min, O-A0001-001 hourly) and the township forecast (F-D0047-089, 3-hourly)
-come from the open data API and need a free authorization key (CWA_API_KEY). Field names follow the dataset pages;
-the parsers search for them instead of assuming one nesting.
+Station observations (O-A0003-001 every 10 min, O-A0001-001 hourly) and the staffed stations' 30-day hourly history
+(C-B0024-001) come from the open data API and need a free authorization key (CWA_API_KEY). The station formats were
+confirmed with real responses on 2026-11-28; the parsers still search for field names instead of assuming one nesting.
 """
 from __future__ import annotations
 
@@ -549,105 +549,21 @@ def parse_obs_history(payload, want: set[str] | None = None) -> list[dict]:
     return uniq
 
 
-def fetch_obs_history(get_json, key: str, dataset: str = HISTORY_DATASET):
-    """The history file through the data-store API, or the file API when the store does not serve it."""
-    errors = []
-    for url, params in ((api_url(dataset), {"Authorization": key, "format": "JSON"}),
-                        (f"{FILEAPI}/{dataset}", {"Authorization": key, "downloadType": "WEB", "format": "JSON"})):
+def fetch_obs_history(get_json, key: str, station_ids, now: int, days: int = 30, dataset: str = HISTORY_DATASET):
+    """One station at a time through the data-store API. Without `timeFrom` the store returns only the previous day
+    (checked from a GitHub runner on 2026-11-28: 24 hourly rows for 466910; with timeFrom 30 days back, 699 rows from
+    2026-10-29T22:00 to 2026-11-28T00:00). Returns ([payloads], url)."""
+    start = timeutil.to_local(now - days * 86400).strftime("%Y-%m-%dT%H:%M:%S")
+    payloads, errors = [], []
+    for sid in sorted(station_ids):
+        params = {"Authorization": key, "format": "JSON", "StationID": sid, "timeFrom": start,
+                  "DataType": "stationObsTimes"}
         try:
-            return get_json(url, params), url
+            payloads.append(get_json(api_url(dataset), params))
         except Exception as exc:
-            errors.append(f"{url.split('/')[-2]}: {type(exc).__name__}: {str(exc)[:120]}")
-    raise RuntimeError("; ".join(errors))
+            errors.append(f"{sid}: {type(exc).__name__}: {str(exc)[:120]}")
+    if not payloads:
+        raise RuntimeError("; ".join(errors) or "no stations")
+    return payloads, api_url(dataset), errors
 
 
-ELEMENTS = {
-    "pop": ("3小時降雨機率", "PoP3h", "ProbabilityOfPrecipitation"),
-    "wx": ("天氣現象", "Wx", "Weather"),
-    "rh": ("相對濕度", "RH", "RelativeHumidity"),
-    "t": ("溫度", "T", "Temperature"),
-    "td": ("露點溫度", "Td", "DewPoint"),
-}
-
-
-def parse_township(payload: dict) -> dict:
-    """{(county, town): {"lat", "lon", "series": {name: [(start_ts, end_ts, value)]}}} from F-D0047-0xx."""
-    out: dict = {}
-
-    def county_of(o):
-        return o.get("LocationsName") or o.get("locationsName")
-
-    def walk(o, county=None):
-        if isinstance(o, dict):
-            county = county_of(o) or county
-            name = o.get("LocationName") or o.get("locationName")
-            elems = o["WeatherElement"] if "WeatherElement" in o else o.get("weatherElement")
-            if name and isinstance(elems, list):
-                out[(county, name)] = {"lat": _num(o.get("Latitude") or o.get("lat")),
-                                       "lon": _num(o.get("Longitude") or o.get("lon")),
-                                       "series": _elements(elems)}
-                return
-            for v in o.values():
-                walk(v, county)
-        elif isinstance(o, list):
-            for v in o:
-                walk(v, county)
-
-    walk(payload)
-    return out
-
-
-def _elements(elems: list) -> dict:
-    series: dict[str, list] = {}
-    for e in elems:
-        ename = e.get("ElementName") or e.get("elementName")
-        key = next((k for k, names in ELEMENTS.items() if ename in names), None)
-        if key is None:
-            continue
-        rows = []
-        for t in e.get("Time") or e.get("time") or []:
-            st = t.get("StartTime") or t.get("startTime") or t.get("DataTime") or t.get("dataTime")
-            en = t.get("EndTime") or t.get("endTime")
-            vals = t.get("ElementValue") or t.get("elementValue") or []
-            if isinstance(vals, dict):
-                vals = [vals]
-            val = None
-            for v in vals:
-                for k2, x in v.items():
-                    if key == "wx" and k2 in ("Weather", "value", "Wx"):
-                        val = x
-                    elif key != "wx" and not k2.endswith("Code") and _num(x) is not None:
-                        val = _num(x)
-                    if val is not None:
-                        break
-                if val is not None:
-                    break
-            if st and val is not None:
-                s_ts = timeutil.parse_iso(st)
-                e_ts = timeutil.parse_iso(en) if en else s_ts + 3600
-                rows.append((s_ts, e_ts, val))
-        series[key] = rows
-    return series
-
-
-def norm_name(name: str | None) -> str:
-    """CWA spells 臺/台 both ways (the county-level dataset said 台灣); compare names in one spelling."""
-    return (name or "").strip().replace("台", "臺")
-
-
-def township_for(town_data: dict, site, mapping: dict | None) -> tuple | None:
-    """The township a site belongs to: the configured (county, town) if given, else the nearest township office."""
-    if mapping:
-        want_town, want_county = norm_name(mapping.get("town")), norm_name(mapping.get("county"))
-        for key in town_data:
-            if norm_name(key[1]) == want_town and (not want_county or norm_name(key[0]) == want_county):
-                return key
-        return None
-    best = None
-    for key, d in town_data.items():
-        if d["lat"] is None or d["lon"] is None:
-            continue
-        dist = haversine_km(site.lat, site.lon, d["lat"], d["lon"])
-        if best is None or dist < best[0]:
-            best = (dist, key)
-    return best[1] if best and best[0] <= 25 else None

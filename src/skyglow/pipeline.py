@@ -4,15 +4,16 @@ import time
 from dataclasses import dataclass, field
 
 from . import cameras as cammod
-from . import db, preflight, publish, redact, timeutil, windows as winmod
+from . import db, preflight, publish, redact, terrain, timeutil, windows as winmod
 from .features import background as aux
 from .geo import lightpath
-from .ingest import frames, references
+from .ingest import frames
 from .ingest import meteoblue as mb
 from .ingest import openmeteo as om
 from .label import judges, reports, review_sheet
 from .models import physics, registry
 from .models.calibrate import Calibrator
+from .mathutil import snap
 from .settings import Settings
 from .verify import backtest
 
@@ -28,7 +29,6 @@ class Context:
     background: dict = field(default_factory=dict)  # seconds and outcome per background source; never fails a run
     new_labels: int = 0
     fetch_errors: dict = field(default_factory=dict)
-    refs: dict = field(default_factory=dict)
 
     def note(self, msg: str) -> None:
         self.notes.append(redact.text(msg))
@@ -56,23 +56,54 @@ class Step:
         return not self.fatal
 
 
-def site_points(settings: Settings, with_elevation: bool = True) -> list[om.Point]:
-    return [om.Point(s.lat, s.lon, s.elev_m if with_elevation else None) for s in settings.active_sites]
+def cells(settings: Settings) -> dict[tuple[float, float], dict]:
+    """Fetch points. Spots are snapped to a `site_snap_deg` grid (finer than any model's grid), so nearby spots share
+    one request point. A cell needs the full vertical profile when one of its spots forecasts 雲海 or 琉璃光 or stands
+    at least `elevated_min_m` high (low cloud may then lie below it); otherwise surface fields and upper humidity do."""
+    step = float(settings.models.get("site_snap_deg", 0.05))
+    elevated = float(settings.scoring["fire"]["elevated_min_m"])
+    out: dict = {}
+    for site in settings.active_sites:
+        k = (snap(site.lat, step), snap(site.lon, step))
+        c = out.setdefault(k, {"sites": [], "profile": False})
+        c["sites"].append(site)
+        if {"SEA", "GLAZE"} & set(site.phenomena) or (site.elev_m or 0.0) >= elevated:
+            c["profile"] = True
+    for c in out.values():
+        c["elev"] = round(sum(x.elev_m for x in c["sites"]) / len(c["sites"]), 1)
+    return out
 
 
-def site_variables(settings: Settings) -> list[str]:
+def cell_key(settings: Settings, site) -> tuple[float, float]:
+    step = float(settings.models.get("site_snap_deg", 0.05))
+    return (snap(site.lat, step), snap(site.lon, step))
+
+
+def site_variables(settings: Settings, model: str | None = None, profile: bool = True) -> list[str]:
+    """Variables of one request. Pressure levels a model does not provide are left out (they only add weight):
+    `missing_levels` in models.yaml."""
     m = settings.models
+    skip = set((m.get("missing_levels") or {}).get(model or "", []))
     out = list(m["site_hourly"])
-    for p in m["lower_levels"]:
-        out += [f"{name}_{p}hPa" for name in m["lower_vars"]]
+    if profile:
+        for p in m["lower_levels"]:
+            if p not in skip:
+                out += [f"{name}_{p}hPa" for name in m["lower_vars"]]
     for p in m["upper_levels"]:
-        out += [f"{name}_{p}hPa" for name in m["upper_vars"]]
+        if p not in skip:
+            out += [f"{name}_{p}hPa" for name in m["upper_vars"]]
     return out
 
 
 def lightpaths(settings: Settings, wins) -> dict[str, list[dict]]:
     m = settings.models
-    return {w.window_id: lightpath.points(w.site.lat, w.site.lon, w.sun_az, m["lightpath_km"], m["lightpath_snap_deg"])
+    snaps = (float(m["lightpath_snap_deg"]), float(m.get("lightpath_far_snap_deg", m["lightpath_snap_deg"])),
+             float(m.get("lightpath_near_km", 1e9)))
+    step = float(m.get("lightpath_az_step_deg", 0) or 0)
+
+    def az(w):
+        return round(w.sun_az / step) * step if step else w.sun_az
+    return {w.window_id: lightpath.points(w.site.lat, w.site.lon, az(w), m["lightpath_km"], *snaps)
             for w in wins if w.is_fire}
 
 
@@ -114,8 +145,10 @@ def ensure_kind(ctx: Context, budget: om.Budget, kind: str, url: str, points: li
     if not points:
         return last
     phash = om.points_hash(points, variables, models)
-    due = (force or last is None or last["points_hash"] != phash
-           or ctx.now - last["fetched_at"] >= refresh_h * 3600 - 600)
+    age_s = None if last is None else ctx.now - last["fetched_at"]
+    newer_run = init_time is not None and last is not None and (last["init_time"] or 0) < init_time
+    limit_h = refresh_h if init_time is None else float(m.get("max_data_age_hours", 12))
+    due = (force or last is None or last["points_hash"] != phash or newer_run or age_s >= limit_h * 3600 - 600)
     if not due:
         return last
     try:
@@ -159,22 +192,32 @@ def ensure_preflight(ctx: Context, force: bool = False) -> dict | None:
     return preflight.latest(ctx.conn)
 
 
-def fetch_open_meteo(ctx: Context, budget: om.Budget, lp: dict, models: list[str], force: bool,
-                     init_time: int | None) -> dict:
+def fetch_open_meteo(ctx: Context, budget: om.Budget, lp: dict, models: list[str], inits: dict,
+                     force: bool = False) -> dict:
+    """Each model on its own, and only when Open-Meteo reports a newer run of it (or the copy is older than
+    max_data_age_hours): fetching every model whenever any one updates would spend about three times the calls."""
     s = ctx.settings
     m = s.models
+    cs = cells(s)
+    prof = [om.Point(k[0], k[1], c["elev"]) for k, c in sorted(cs.items()) if c["profile"]]
+    lite = [om.Point(k[0], k[1], c["elev"]) for k, c in sorted(cs.items()) if not c["profile"]]
     ppts = path_points(lp)
-    return {
-        "site": ensure_kind(ctx, budget, "site", m["forecast_api"], site_points(s), site_variables(s), models,
-                            m["nwp_refresh_hours"], extra={"wind_speed_unit": "ms"}, force=force,
-                            init_time=init_time),
-        "path": ensure_kind(ctx, budget, "path", m["forecast_api"], ppts, list(m["path_hourly"]), models,
-                            m["nwp_refresh_hours"], extra={"cell_selection": "nearest", "wind_speed_unit": "ms"},
-                            force=force, init_time=init_time),
-        "aq": ensure_kind(ctx, budget, "aq", m["air_quality_api"], site_points(s, False) + ppts,
-                          list(m["air_quality_hourly"]), [], m["aq_refresh_hours"],
-                          extra={"cell_selection": "nearest"}),
-    }
+    rows: dict = {"site_p": {}, "site_f": {}}
+    for model in models:
+        init = inits.get(model)
+        jobs = (("site_p", prof, site_variables(s, model, True)), ("site_f", lite, site_variables(s, model, False)))
+        for kind, pts, variables in jobs:
+            rows[kind][model] = ensure_kind(ctx, budget, f"{kind}:{model}", m["forecast_api"], pts, variables, [model],
+                                            m["nwp_refresh_hours"], extra={"wind_speed_unit": "ms"}, force=force,
+                                            init_time=init)
+    # light paths have few variables, so all models in one request cost 1.2 calls a point against 3 for three requests
+    rows["path"] = ensure_kind(ctx, budget, "path", m["forecast_api"], ppts, list(m["path_hourly"]), list(models),
+                               float(m.get("path_refresh_hours", 6)), force=force,
+                               extra={"cell_selection": "nearest", "wind_speed_unit": "ms"})
+    rows["aq"] = ensure_kind(ctx, budget, "aq", m["air_quality_api"], [om.Point(k[0], k[1]) for k in sorted(cs)],
+                             list(m["air_quality_hourly"]), [], m["aq_refresh_hours"],
+                             extra={"cell_selection": "nearest"})
+    return rows
 
 
 def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
@@ -182,30 +225,52 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
     m = s.models
     budget = om.Budget(ctx.conn, m.get("budget") or {})
     models = preflight.models_in_use(ctx.conn, s)
-    inits = om.latest_init_times(ctx.transport, m.get("meta_url_template"), m.get("meta_ids") or {})
-    known = {k: int(db.get_meta(ctx.conn, f"init:{k}", "0") or 0) for k in inits}
-    force = any(v > known.get(k, 0) for k, v in inits.items() if k in models)
-    init_time = max(inits.values()) if inits else None
-    rows = fetch_open_meteo(ctx, budget, lp, models, force, init_time)
-    if any("HTTP 400" in ctx.fetch_errors.get(k, "") for k in ("site", "path")):
+    meta = om.model_metadata(ctx.transport, m.get("meta_url_template"), m.get("meta_ids") or {})
+    inits = {k: v["init"] for k, v in meta.items()}
+    lags = {k: round((v["available"] - v["init"]) / 3600.0, 2) for k, v in meta.items() if v.get("available")}
+    if lags:
+        db.set_meta(ctx.conn, "model_lags", db.dumps({"at": ctx.now, "lag_h": lags}))
+    rows = fetch_open_meteo(ctx, budget, lp, models, inits)
+    if any("HTTP 400" in v for k, v in ctx.fetch_errors.items() if k.startswith(("site", "path"))):
         ensure_preflight(ctx, force=True)
         retry = preflight.models_in_use(ctx.conn, s)
         if retry != models:
             ctx.note(f"改用這些模式重試 {retry}")
             models = retry
-            rows = fetch_open_meteo(ctx, budget, lp, models, True, init_time)
-    if rows["site"] is not None and rows["site"]["fetched_at"] == ctx.now:
-        for k, v in inits.items():
-            db.set_meta(ctx.conn, f"init:{k}", v)
-    data: dict = {"models": models}
+            rows = fetch_open_meteo(ctx, budget, lp, models, inits, force=True)
+    cell_data: dict = {}
+    data: dict = {"models": [], "site": {}, "path": {}, "aq": {}}
     ages: dict = {}
-    for kind, row in rows.items():
-        if row is None:
-            continue
-        data[kind], body = om.load(row["path"], s.home)
-        ages[kind] = round((ctx.now - row["fetched_at"]) / 3600.0, 2)
-        if kind == "site":
-            data["models"] = [x for x in body["models"] if x in models] or body["models"]
+    site_ages = []
+    for kind in ("site_p", "site_f"):
+        for model, row in rows[kind].items():
+            if row is None:
+                continue
+            parsed, _ = om.load(row["path"], s.home)
+            for pk, per in parsed.items():
+                if model in per:
+                    cell_data.setdefault(pk, {})[model] = per[model]
+            site_ages.append(round((ctx.now - row["fetched_at"]) / 3600.0, 2))
+            if model not in data["models"]:
+                data["models"].append(model)
+    if site_ages:
+        ages["site"] = max(site_ages)
+    if rows.get("path") is not None:
+        parsed, _ = om.load(rows["path"]["path"], s.home)
+        data["path"] = {pk: dict(per) for pk, per in parsed.items()}
+        ages["path"] = round((ctx.now - rows["path"]["fetched_at"]) / 3600.0, 2)
+    aq_cells: dict = {}
+    if rows.get("aq") is not None:
+        aq_cells, _ = om.load(rows["aq"]["path"], s.home)
+        ages["aq"] = round((ctx.now - rows["aq"]["fetched_at"]) / 3600.0, 2)
+    for site in s.active_sites:
+        k = cell_key(s, site)
+        if k in cell_data:
+            data["site"][site.key] = cell_data[k]
+        if k in aq_cells:
+            data["aq"][site.key] = aq_cells[k]
+    if not data["site"]:
+        data.pop("site")
     for model in missing_models(data.get("site") or {}, data["models"]):
         ctx.note(f"地點資料：模式 {model} 沒有回傳 cloud_cover_low，請檢查回應欄位名稱")
     t0 = time.perf_counter()
@@ -303,7 +368,8 @@ def ensure_wrf(ctx: Context, lp: dict):
 
 
 def ensure_cwa(ctx: Context) -> dict:
-    """Station observations every run, the township forecast every few hours (CWA open data API, needs a key)."""
+    """Station observations every run (CWA open data API, needs a key): stored so past cloud-sea and glaze hours can
+    be labelled, and passed to the background features."""
     import os
 
     from .ingest import cwa
@@ -313,7 +379,7 @@ def ensure_cwa(ctx: Context) -> dict:
     key = os.environ.get(cfg.get("api_key_env", "CWA_API_KEY"), "").strip()
     if not cfg or not key:
         return {}
-    out: dict = {"obs": {}, "town": {}}
+    out: dict = {"obs": {}}
     stations: dict[str, dict] = {}
     for ds in cfg.get("obs_datasets") or []:
         try:
@@ -338,62 +404,7 @@ def ensure_cwa(ctx: Context) -> dict:
                                  (st["station_id"], st["ts"], st["source"], db.dumps(st["data"])))
     if stations:
         db.set_meta(ctx.conn, "cwa_obs_status", db.dumps({"fetched_at": ctx.now, "stations": len(stations), "sites": picked}))
-    last = latest_ok(ctx.conn, "cwa_town", s.home)
-    if last is None or ctx.now - last["fetched_at"] >= float(cfg.get("township_refresh_hours", 6)) * 3600 - 600:
-        mapped, status = township_forecasts(ctx, cwa, cfg, key)
-        if mapped:
-            used = sorted({v["dataset"] for v in mapped.values()})
-            om.record(ctx.conn, s.home, "cwa_town", cwa.api_url(used[0]), ["cwa"], used, 3,
-                      [om.Point(*x.key) for x in s.active_sites], [mapped], ctx.now, 0.0, "ok", ",".join(used))
-            last = latest_ok(ctx.conn, "cwa_town", s.home)
-        db.set_meta(ctx.conn, "cwa_town_status", db.dumps({"fetched_at": ctx.now, **status}))
-    if last is not None:
-        out["town"] = om.load_body(last["path"], s.home)["payloads"][0]
     return out
-
-
-def township_forecasts(ctx: Context, cwa, cfg: dict, key: str) -> tuple[dict, dict]:
-    """Each site's township from its county's own dataset; a dataset that answers with another county is not used."""
-    from .mathutil import haversine_km
-
-    s = ctx.settings
-    townships = cfg.get("townships") or {}
-    datasets = {cwa.norm_name(k): v for k, v in (cfg.get("township_datasets") or {}).items()}
-    mapped: dict = {}
-    sites: dict = {}
-    errors: dict = {}
-    cache: dict = {}
-    for site in s.active_sites:
-        want = townships.get(site.id)
-        if not want:
-            continue
-        county = cwa.norm_name(want.get("county"))
-        ds = datasets.get(county)
-        if not ds:
-            errors[site.id] = f"no township dataset configured for {county}"
-            continue
-        if ds not in cache:
-            try:
-                cache[ds] = cwa.parse_township(ctx.transport.get_json(cwa.api_url(ds), {"Authorization": key, "format": "JSON"}))
-            except Exception as exc:
-                cache[ds] = exc
-                ctx.note(f"氣象署 {ds}：{type(exc).__name__}: {str(exc)[:160]}")
-        towns = cache[ds]
-        if isinstance(towns, Exception):
-            errors[site.id] = f"{ds}: {type(towns).__name__}"
-            continue
-        k = cwa.township_for(towns, site, want)
-        if k is None:
-            seen = sorted({cwa.norm_name(c) for c, _ in towns})[:3]
-            errors[site.id] = f"{ds} has no {county}{want.get('town')} (it lists {'、'.join(seen) or 'nothing'})"
-            ctx.note(f"氣象署鄉鎮預報：{errors[site.id]}")
-            continue
-        d = towns[k]
-        dist = (round(haversine_km(site.lat, site.lon, d["lat"], d["lon"]), 1)
-                if d["lat"] is not None and d["lon"] is not None else None)
-        mapped[site.id] = {"county": k[0], "town": k[1], "dataset": ds, "distance_km": dist, **d}
-        sites[site.id] = f"{k[0] or ''}{k[1]}" + (f"（預報點距 {dist:.0f} km）" if dist is not None else "")
-    return mapped, {"sites": sites, "errors": errors, "datasets": sorted(k for k, v in cache.items() if not isinstance(v, Exception))}
 
 
 def _last_meteoblue(conn, site_id: str, home=None):
@@ -468,8 +479,7 @@ def score(ctx: Context, wins, lp: dict, data: dict, ages: dict, origin: str = "l
             continue
         aux_vals = None
         if cwa_data:
-            aux_vals = aux.compute(w, ctx.now, (cwa_data.get("town") or {}).get(w.site.id),
-                                   (cwa_data.get("obs") or {}).get(w.site.id), obs_lead)
+            aux_vals = aux.compute(w, ctx.now, None, (cwa_data.get("obs") or {}).get(w.site.id), obs_lead)
             ctx.conn.execute("INSERT OR REPLACE INTO aux_feature(issue_time, window_id, data) VALUES (?,?,?)",
                              (ctx.now, w.window_id, db.dumps(aux_vals)))
         for model, pm in r["per_model"].items():
@@ -518,8 +528,11 @@ def cwa_history(ctx: Context) -> dict | None:
         db.set_meta(ctx.conn, "cwa_hist_status", db.dumps({**last, **status}))
         return status
     try:
-        payload, url = cwa.fetch_obs_history(ctx.transport.get_json, key, cfg.get("history_dataset", cwa.HISTORY_DATASET))
-        rows = cwa.parse_obs_history(payload, want)
+        payloads, url, errs = cwa.fetch_obs_history(ctx.transport.get_json, key, want, ctx.now,
+                                                    dataset=cfg.get("history_dataset", cwa.HISTORY_DATASET))
+        rows = cwa.parse_obs_history(payloads, want)
+        if errs:
+            status["station_errors"] = errs
         for r in rows:
             ctx.conn.execute("INSERT OR REPLACE INTO obs(station_id, ts, source, data) VALUES (?,?,?,?)",
                              (r["station_id"], r["ts"], cwa.HISTORY_DATASET, db.dumps(r["data"])))
@@ -563,7 +576,17 @@ def label(ctx: Context) -> int:
     return n_rep + n_cam
 
 
+def ensure_terrain(ctx: Context) -> None:
+    """Elevation, terrain horizon and city light of every spot, from public data (terrain.py); computed once per
+    version of config/spots.csv and kept in the state."""
+    with Step(ctx, "terrain", fatal=False):
+        ctx.settings, st = terrain.ensure(ctx.settings, ctx.transport, log=ctx.note)
+        db.set_meta(ctx.conn, "terrain_status", db.dumps({"at": ctx.now, **st}))
+        ctx.conn.commit()
+
+
 def hourly(ctx: Context) -> Context:
+    ensure_terrain(ctx)
     s, conn, now = ctx.settings, ctx.conn, ctx.now
     registry.ensure_defaults(conn, s, now)
     db.sync_sites(conn, s.sites, now)
@@ -571,6 +594,8 @@ def hourly(ctx: Context) -> Context:
     with Step(ctx, "preflight", fatal=False):
         ensure_preflight(ctx)
     with Step(ctx, "windows"):
+        if not s.active_sites:
+            raise RuntimeError("沒有任何地點有地形資料（terrain 步驟失敗，見系統訊息）")
         wins = winmod.build(s.active_sites, now, s.models["horizon_hours"], s.scoring)
         winmod.save(conn, wins, now)
         lp = lightpaths(s, wins)
@@ -586,12 +611,14 @@ def hourly(ctx: Context) -> Context:
             raise RuntimeError("no predictions produced")
     with Step(ctx, "capture_plan", fatal=False):
         frames.write_plan(s.home, frames.plan_entries(wins, cammod.load_all(s), s.scoring["fire"], s), now)
-    with Step(ctx, "references", fatal=False):
-        ctx.refs = references.refresh(s, ctx.transport, ctx.notes)
     with Step(ctx, "label", fatal=False):
         label(ctx)
     with Step(ctx, "obs_labels", fatal=False):
         obs_labels(ctx)
+    with Step(ctx, "replay", fatal=False):
+        from . import backfill
+
+        backfill.step(ctx)
     with Step(ctx, "evaluate", fatal=False):
         if ctx.new_labels:
             backtest.online_update(conn, s, now, ctx.notes)
@@ -602,13 +629,14 @@ def hourly(ctx: Context) -> Context:
             backtest.baselines(conn, s, now)
             physics.compare_shadows(conn, s, now)
     with Step(ctx, "export"):
-        publish.export(conn, s, now, ctx.notes, ctx.refs)
+        publish.export(conn, s, now, ctx.notes)
     return ctx
 
 
 def nightly(ctx: Context) -> Context:
     from . import maintenance
 
+    ensure_terrain(ctx)
     s, conn, now = ctx.settings, ctx.conn, ctx.now
     registry.ensure_defaults(conn, s, now)
     db.sync_sites(conn, s.sites, now)

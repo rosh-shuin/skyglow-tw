@@ -18,23 +18,26 @@ models:
 
 forecast_days: 3
 horizon_hours: 24
-nwp_refresh_hours: 3
+nwp_refresh_hours: 6          # only when a model's run time is unknown; otherwise each model is refetched on a new run
 aq_refresh_hours: 12
 max_data_age_hours: 12
 locations_per_request: 100
+site_snap_deg: 0.05           # spots within the same 0.05° cell share one request point
+# ECMWF IFS 0.25° returns null for these levels (checked from a GitHub runner on 2026-11-28); they are not requested
+missing_levels:
+  ecmwf_ifs025: [975, 950, 900, 800]
 retention_days: 30
 preflight_max_age_hours: 24
 preflight_min_span_hours: 24
 preflight_max_gap_hours: 3
 
-budget:
+budget:                       # Open-Meteo's free tier: under 600 calls a minute, 5,000 an hour, 10,000 a day
   per_minute: 500
   per_hour: 4000
   per_day: 8000
-  # Kept back from the history replay for the live forecasts. One live fetch of the five sites weighs about 195
-  # (site profiles 70, light paths 65, aerosol 59, computed 2026-11-28); profiles and paths are refetched every
-  # 3 hours or when a model has a new run, about 1,200-3,400 a day in all (README, API budget). A replayed day
-  # weighs about 195 as well.
+  # The history replay counts only its own fetches against per_day minus a reserve for the live forecasts: at least
+  # backfill_reserve_day, or 1.2 times what the live fetches used in the last 24 hours (backfill.budget_for_replay).
+  # In the hour it counts everything and leaves backfill_reserve_hour free.
   backfill_reserve_hour: 600
   backfill_reserve_day: 3500
 
@@ -64,11 +67,19 @@ air_quality_hourly:
   - pm2_5
 
 lightpath_km: [25, 50, 100, 150, 200, 250, 300, 350, 400]
-lightpath_snap_deg: 0.05
+lightpath_snap_deg: 0.1       # up to lightpath_near_km
+lightpath_far_snap_deg: 0.5   # beyond it; with about 80 sunrise/sunset spots this keeps ~250 points instead of ~370
+lightpath_near_km: 100
+lightpath_az_step_deg: 2      # sun azimuth rounded to 2°: the points stay the same for days, so no refetch per window
+path_refresh_hours: 6         # light paths: one request for all models, at most every 6 hours (1.2 calls a point)
 
 hindcast:
   issue_local: "09:17"
-  availability_lag_hours: 8
+  # replayed issues use the newest run published by then. Measured from Open-Meteo's meta.json on 2026-11-28:
+  # ECMWF IFS 8.03 h, GFS 5.58 h, ICON 3.40 h after initialisation; one request needs one run time, so the slowest
+  # model plus half an hour decides. The hourly job keeps recording the lags (meta model_lags).
+  availability_lag_hours: 8.5
+  days_per_run: 2             # the replay advances a little inside each hourly job, within the call budget
   run_hours: [0, 6, 12, 18]
   default_days: 30
 
@@ -99,45 +110,14 @@ providers:
     weight: 1.0
     shadow: true
 
-  cwa:                           # 氣象署開放資料 API（測站觀測、鄉鎮預報），需 CWA_API_KEY
+  cwa:                           # 氣象署開放資料 API（測站觀測、30 天逐時歷史），需 CWA_API_KEY
     api_key_env: CWA_API_KEY
     obs_datasets: [O-A0003-001, O-A0001-001]
-    # 鄉鎮天氣預報（未來 3 天、逐 3 小時）每個縣市一個資料集。F-D0047-089 是全臺 22 縣市層級，不是鄉鎮
-    # （2026-11-28 實際只回傳 22 個地點）。編號規則：縣市依 宜蘭、桃園、新竹縣、苗栗、彰化、南投、雲林、嘉義縣、屏東、
-    # 臺東、花蓮、澎湖、基隆、新竹市、嘉義市、臺北市、高雄、新北、臺中、臺南、連江、金門 排列，第 k 個縣市的 3 天預報
-    # 是 F-D0047-(4k-3)、1 週是 F-D0047-(4k-1)；data.gov.tw 上 桃園 007、基隆 051、高雄 067、臺中 075、金門 087
-    # 的 1 週資料集都合這個規則。下面五個由規則推得，程式會檢查回傳的縣市名稱，對不上就報錯、不使用。
-    township_datasets:
-      南投縣: F-D0047-021
-      嘉義縣: F-D0047-029
-      臺東縣: F-D0047-037
-      臺北市: F-D0047-061
-      新北市: F-D0047-069
-    township_refresh_hours: 6
     station_radius_km: 20
     # 30 天逐時歷史只有署屬有人站（站號 46 開頭）；每天抓一次，用來標註過去的雲海、琉璃光時段
     history_dataset: C-B0024-001
     staffed_radius_km: 15
     obs_max_lead_hours: 3
-    townships:                   # 觀測點所屬鄉鎮；預報代表點是鄉鎮公所，山上的觀測點可能差很遠（網頁會顯示距離）
-      bali_ferry: {county: 新北市, town: 八里區}
-      sanxiantai: {county: 臺東縣, town: 成功鎮}
-      taiping_skybridge: {county: 嘉義縣, town: 梅山鄉}
-      wuling: {county: 南投縣, town: 仁愛鄉}
-      datun: {county: 臺北市, town: 北投區}
 
 state:
   keep_payload_days: 2           # 雲端 runner：狀態檔只帶最近幾天的模式原始回應
-
-references:
-  meteoblue_pages: true
-  meteoblue_images:
-    api_key_env: METEOBLUE_API_KEY
-    enabled: false
-    image: meteogram             # 官方文件列出的圖名（images/meteogram）
-    base_url: https://my.meteoblue.com/images/
-    refresh_hours: 24
-  meteograms:
-    url_template_env: METEOGRAMS_URL_TEMPLATE
-    token_env: METEOGRAMS_TOKEN
-    refresh_hours: 24

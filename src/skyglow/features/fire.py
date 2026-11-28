@@ -18,12 +18,13 @@ def canvas_curve(c: float, pts: list) -> float:
     return float(pts[-1][1])
 
 
-def in_view(az: float, view: tuple[float, float]) -> bool:
-    lo, hi = view
-    if hi - lo >= 360:
-        return True
-    lo, hi, a = lo % 360, hi % 360, az % 360
-    return lo <= a <= hi if lo <= hi else (a >= lo or a <= hi)
+def terrain_factor(h_deg: float | None, g: dict) -> float:
+    """1 when the terrain horizon toward the sun is at most free_deg, falling linearly to blocked_factor at
+    blocked_deg and above. No horizon profile: 1 (no adjustment)."""
+    if h_deg is None:
+        return 1.0
+    lo, hi, low = float(g["free_deg"]), float(g["blocked_deg"]), float(g["blocked_factor"])
+    return 1.0 - (1.0 - low) * clip((h_deg - lo) / (hi - lo), 0.0, 1.0)
 
 
 def transmittance(path: list[dict], h_km: float, d_rep: float, theta: float, low_top_km: float,
@@ -145,10 +146,9 @@ def compute(win, series, path: list[dict], aq, aq_path: list[float], cfg: dict, 
     clar, clar_parts = clarity(aod, pm25, rh2m, cfg)
 
     g = cfg["geom"]
-    view_ok = in_view(win.sun_az, site.view_az)
-    geom = 1.0 if view_ok else g["outside_view_factor"]
-    if site.horizon_deg >= g["horizon_limit_deg"]:
-        geom *= g["horizon_factor"]
+    # terrain toward the sun, from the DEM horizon profile: low sky hidden behind mountains loses the low canvas
+    h_sun = site.horizon_at(win.sun_az)
+    geom = terrain_factor(h_sun, g)
 
     comps = {"canvas": canvas, "path": path_score, "overhead": overhead, "clarity": clar, "geom": geom}
     score = 100.0
@@ -186,7 +186,7 @@ def compute(win, series, path: list[dict], aq, aq_path: list[float], cfg: dict, 
         "pm2_5": pm25,
         "aod_path_mean": sum(aq_path) / len(aq_path) if aq_path else None,
         "rh2m": rh2m,
-        "in_view": view_ok,
+        "horizon_deg_at_sun": None if h_sun is None else round(h_sun, 2),
         **clar_parts,
     }
     return {"score": score, "components": comps, "features": features, "peak_ts": peak, "light_edge_ts": lit}

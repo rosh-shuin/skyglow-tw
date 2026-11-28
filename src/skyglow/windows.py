@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from .geo import sun
 from .settings import Site
-from .timeutil import floor_hour, hour_key, local_date, to_local
+from .timeutil import floor_hour, hour_key, local_date
 
 FIRE = ("FIRE_SS", "FIRE_SR")
 
@@ -64,9 +64,29 @@ def hourly_windows(site: Site, phenomenon: str, now: int, end_limit: int, keep) 
     return out
 
 
+def sunrise_hours(site: Site, now: int, end_limit: int, span_h) -> list[Window]:
+    """日出雲海: the clock hours that overlap [sunrise + span_h[0], sunrise + span_h[1]] hours, day by day."""
+    a, b = float(span_h[0]), float(span_h[1])
+    out, seen = [], set()
+    first = local_date(now) - timedelta(days=1)
+    for k in range(4):
+        d = first + timedelta(days=k)
+        ref = sun.sun_event(site.lat, site.lon, site.elev_m, d, "sunrise")
+        if ref is None:
+            continue
+        t = floor_hour(ref + int(a * 3600))
+        while t < ref + int(b * 3600):
+            if t + 3600 > now and t < end_limit and t not in seen:
+                seen.add(t)
+                key = hour_key(t)
+                out.append(Window(make_id(site.id, "SEA", key), site, "SEA", key, t, t + 3600, t, None))
+            t += 3600
+    return out
+
+
 def build(sites: list[Site], now: int, horizon_h: float, scoring: dict) -> list[Window]:
     end_limit = now + int(horizon_h * 3600)
-    slots = {int(h) for h in scoring["sea"]["slot_hours"]}
+    span = scoring["sea"]["sunrise_window_h"]
     alt_max = float(scoring["glaze"]["sun_alt_max"])
     out: list[Window] = []
     for site in sites:
@@ -74,7 +94,7 @@ def build(sites: list[Site], now: int, horizon_h: float, scoring: dict) -> list[
             if ph in FIRE:
                 out.extend(fire_windows(site, ph, now, end_limit, scoring["fire"]))
             elif ph == "SEA":
-                out.extend(hourly_windows(site, ph, now, end_limit, lambda t: to_local(t).hour in slots))
+                out.extend(sunrise_hours(site, now, end_limit, span))
             elif ph == "GLAZE":
                 out.extend(hourly_windows(
                     site, ph, now, end_limit,

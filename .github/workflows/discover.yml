@@ -21,7 +21,7 @@ on:
         required: false
       radius_km:
         description: "Search radius (km)"
-        default: "15"
+        default: "3"
         required: true
 
 concurrency:
@@ -48,7 +48,7 @@ jobs:
       SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
       SITE: ${{ inputs.site }}
       AROUND: ${{ inputs.around }}
-      RADIUS: ${{ inputs.radius_km || '15' }}
+      RADIUS: ${{ inputs.radius_km || '3' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

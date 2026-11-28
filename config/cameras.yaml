@@ -1,7 +1,7 @@
 # 影像來源與擷取設定。
 # 正式來源：交通部公路局「省道交控路側設備資料」（data.gov.tw 29817，政府資料開放授權條款-第1版），
 # 清單內多數鏡頭附 /snapshot 靜態快照網址。YouTube 直播依其服務條款不得自動擷取，capture 一律為 none。
-# 用 `python -m skyglow.cameras discover` 找各觀測點附近的鏡頭，核准後寫入 SKYGLOW_HOME/cameras_approved.json。
+# 啟用前都在白天實際打開過畫面（記錄在 camera_shortlist.yaml）；夜間的快照只看得到路燈，不能用來判斷視野。
 sources:
   thb:
     list_url: https://thbapp.thb.gov.tw/opendata/cctv/info/cctvs.xml
@@ -9,10 +9,10 @@ sources:
     attribution: 交通部公路局
     timeout_s: 60
 discovery:                      # 每天中午自動搜尋一次（discover.yml），結果列在「判讀與資料」頁讓你勾選
-  radius_km: 15
-  max_candidates_per_site: 15
-  min_per_site: 3               # 方圓 radius_km 內不到 3 支時，改列最近的 3 支（最遠 max_radius_km）
-  max_radius_km: 40
+  radius_km: 3
+  max_candidates_per_site: 5
+  min_per_site: 1
+  max_radius_km: 10
   polite_delay_s: 1.0
 capture:
   intervals_s: {FIRE: 120, SEA: 600, GLAZE: 900}
@@ -21,59 +21,87 @@ capture:
   max_grabs_per_run: 20
 
 cameras:
-  # 武嶺亭（台14甲線31K+500）。CCTV ID 與位置取自轉載公路局影像的網站，拍攝方向未查證；
-  # 先預設武嶺有預報的三種現象都擷取（sites.yaml 的武嶺沒有琉璃光），判讀結果要先通過人工比對才會用在校準。
-  # 執行 discover 後可依總覽圖調整 use，或 remove 後改核准其他鏡頭。
-  - id: wuling_pavilion
-    site_id: wuling
+  # ---- 八里左岸（日落）：2026-11-28 16:05 白天檢查「推薦」，天空約一半，朝西南／西，正是冬季日落方向
+  - id: bali_61s_2k937
+    site_id: s25160_121433
     capture: thb
-    cctv_id: CCTV-26-014A-031-001
-    use: [SEA, FIRE_SR, FIRE_SS]
-    sky_box: [0.0, 0.0, 1.0, 0.45]
+    cctv_id: CCTV-12-0610-002-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.5]
+    ground_box: [0.0, 0.6, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  - id: bali_61_ramp_0k250
+    site_id: s25160_121433
+    capture: thb
+    cctv_id: CCTV-11-0610-000-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.4]
+    ground_box: [0.0, 0.6, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # ---- 淡水漁人碼頭（日落）：淡江大橋旁，白天檢查「可用」，藍天占上半部、看得到雲色
+  - id: tamsui_61n_1k305
+    site_id: s25183_121415
+    capture: thb
+    cctv_id: CCTV-11-0610-001-007
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.4]
+    ground_box: [0.0, 0.6, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # ---- 合歡山武嶺、昆陽（日出雲海、琉璃光）：白天檢查看得到遠方稜線與山谷
+  - id: hehuan_xiaofengkou
+    site_id: s24137_121275
+    capture: thb
+    cctv_id: CCTV-44-014A-036-001
+    use: [SEA]
+    sky_box: [0.5, 0.0, 1.0, 0.35]
     ground_box: [0.0, 0.55, 1.0, 1.0]
     source: 交通部公路局
     license: 政府資料開放授權條款-第1版
+  - id: hehuan_snow_gauge_32k781
+    site_id: s24137_121275
+    capture: thb
+    cctv_id: CCTV-26-014A-032-002
+    use: [SEA]
+    sky_box: [0.5, 0.0, 1.0, 0.35]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  - id: hehuan_crystal_32k
+    site_id: s24140_121275
+    capture: thb
+    cctv_id: CCTV-26-014A-032-003
+    use: [SEA, GLAZE]
+    sky_box: [0.0, 0.0, 1.0, 0.15]
+    ground_box: [0.0, 0.3, 0.5, 0.9]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
 
-  - id: bali_left_bank
-    site_id: bali_ferry
+  # ---- 官方直播：只列連結供人工抽查（YouTube 服務條款不允許自動擷取）
+  - id: bali_left_bank_stream
+    site_id: s25160_121433
     page: https://newtaipei.travel/en/live-camera/18
     stream: https://www.youtube.com/watch?v=di-4DCblWq4
-    snapshot_url: null
     capture: none
-    interval_s: 120
-    sky_box: [0.0, 0.0, 1.0, 0.45]
     facing: 淡水、淡江大橋方向（頁面描述）
-    source: 新北市觀光旅遊網即時影像頁，YouTube 內嵌 di-4DCblWq4
-
-  - id: eryanping
-    site_id: eryanping
-    page: https://www.ali-nsa.net/go/J0dN6dLO
-    stream: null
-    snapshot_url: null
+    source: 新北市觀光旅遊網即時影像頁
+  - id: datun_yangming_shuwu_stream
+    site_id: s25177_121521
+    stream: https://www.youtube.com/watch?v=RttyIGHbN_w
     capture: none
-    interval_s: 120
-    sky_box: [0.0, 0.0, 1.0, 0.5]
-    facing: 未查證
-    source: 台灣英文新聞 2022 年報導所附之阿里山管理處即時影像連結
-
-  - id: taiping_skybridge
-    site_id: taiping_skybridge
-    page: null
-    stream: null
-    snapshot_url: null
+    facing: 陽明書屋遠眺臺北盆地（白天檢查）
+    source: 陽明山國家公園管理處 YouTube
+  - id: taiping_skybridge_stream
+    site_id: s23560_120598
+    stream: https://www.youtube.com/watch?v=dY2cRNr5Buw
     capture: none
-    interval_s: 120
-    sky_box: [0.0, 0.0, 1.0, 0.5]
-    facing: 未查證
-    source: 阿里山管理處 YouTube 頻道有太平雲梯即時影像（台灣英文新聞 2022），網址待補
-
-  - id: sanxiantai
-    site_id: sanxiantai
-    page: null
-    stream: null
-    snapshot_url: null
+    facing: 太平雲梯（白天檢查）
+    source: 阿里山國家風景區管理處 YouTube
+  - id: sanxiantai_stream
+    site_id: s23125_121406
+    stream: https://www.youtube.com/watch?v=X_fchztvqI0
     capture: none
-    interval_s: 120
-    sky_box: [0.0, 0.0, 1.0, 0.5]
-    facing: 未查證
-    source: 東管處三仙台 24 小時即時影像（鏡周刊 2023、聯合報 2025 報導），網址待補
+    facing: 八拱橋與海面
+    source: 東部海岸國家風景區管理處 YouTube

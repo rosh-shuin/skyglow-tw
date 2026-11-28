@@ -118,10 +118,16 @@ def set_meta(conn: sqlite3.Connection, key: str, value) -> None:
 
 
 def sync_sites(conn: sqlite3.Connection, sites, now: int) -> None:
+    """The site table mirrors config/spots.csv plus the data-derived attributes. Rows of spots no longer listed stay
+    (enabled = 0) because their windows, forecasts and labels remain part of the verification record."""
+    current = {s.id for s in sites}
     for s in sites:
         conn.execute(
             """INSERT OR REPLACE INTO site(site_id, name, lat, lon, elev_m, site_type, phenomena, view_az_min,
-            view_az_max, horizon_deg, light_index, enabled, source, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (s.id, s.name, s.lat, s.lon, s.elev_m, s.type, ",".join(s.phenomena), s.view_az[0], s.view_az[1],
-             s.horizon_deg, s.light_index, int(s.active), s.source, now),
+            view_az_max, horizon_deg, light_index, enabled, source, updated_at) VALUES (?,?,?,?,?,?,?,NULL,NULL,?,?,?,?,?)""",
+            (s.id, s.name, s.lat, s.lon, s.elev_m, s.type, ",".join(s.phenomena),
+             None if not s.horizon else max(s.horizon), s.light_index, int(s.active), "config/spots.csv", now),
         )
+    for (sid,) in conn.execute("SELECT site_id FROM site WHERE enabled=1").fetchall():
+        if sid not in current:
+            conn.execute("UPDATE site SET enabled=0, updated_at=? WHERE site_id=?", (now, sid))

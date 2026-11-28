@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import csv
+import hashlib
+import json
+import math
 import os
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -8,31 +13,58 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PHENOMENA = ("FIRE_SS", "FIRE_SR", "SEA", "GLAZE")
+# config/spots.csv is the user's own list (天氣景觀, 區域, 區域排名, 攝影地點, 緯度, 經度), kept verbatim
+SHEET_PHENOMENA = {"日出火燒雲": "FIRE_SR", "日落火燒雲": "FIRE_SS", "日出雲海": "SEA", "琉璃光": "GLAZE"}
+REGIONS = ("北部", "中部", "南部", "東部")
+ATTRS_FILE = "site_attrs.json"
+HORIZON_STEP_DEG = 5.0
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One row of config/spots.csv."""
+    phenomenon: str
+    region: str
+    rank: int
+    name: str
 
 
 @dataclass(frozen=True)
 class Site:
+    """A forecast location: one coordinate of config/spots.csv. Everything except the coordinate and the user's names
+    comes from data sources (see terrain.py); a site whose attributes are not computed yet is not forecast."""
     id: str
     name: str
-    lat: float | None
-    lon: float | None
-    elev_m: float
-    type: str
+    lat: float
+    lon: float
     phenomena: tuple[str, ...]
-    view_az: tuple[float, float]
-    horizon_deg: float
-    light_index: float | None
-    enabled: bool
-    source: str
-    notes: str
+    entries: tuple[Entry, ...] = ()
+    elev_m: float | None = None              # DEM (AWS Terrain Tiles, terrarium)
+    horizon: tuple[float, ...] | None = None  # terrain horizon angle in degrees, every 5° of azimuth from north
+    light_index: float | None = None          # VIIRS Black Marble lights below the site, 0..1
+    type: str = "unknown"                     # mountain / coast / inland, from the DEM
+    coast_km: float | None = None             # distance to the nearest sea pixel within 5 km, else None
+    light_ref: str = ""
 
     @property
     def active(self) -> bool:
-        return self.enabled and self.lat is not None and self.lon is not None
+        return self.elev_m is not None
 
     @property
     def key(self) -> tuple[float, float]:
         return (round(float(self.lat), 4), round(float(self.lon), 4))
+
+    def horizon_at(self, az: float | None) -> float | None:
+        if self.horizon is None or az is None or not self.horizon:
+            return None
+        n = len(self.horizon)
+        x = (float(az) % 360.0) / (360.0 / n)
+        i = int(math.floor(x)) % n
+        f = x - math.floor(x)
+        return self.horizon[i] * (1 - f) + self.horizon[(i + 1) % n] * f
+
+    def regions(self, phenomenon: str | None = None) -> list[str]:
+        return sorted({e.region for e in self.entries if phenomenon in (None, e.phenomenon)}, key=REGIONS.index)
 
 
 @dataclass
@@ -44,6 +76,8 @@ class Settings:
     scoring: dict
     cameras: list[dict]
     camera_cfg: dict = field(default_factory=dict)
+    spots_hash: str = ""
+    attrs_meta: dict = field(default_factory=dict)
 
     @property
     def active_sites(self) -> list[Site]:
@@ -56,6 +90,10 @@ class Settings:
     @property
     def db_path(self) -> Path:
         return self.home / "skyglow.sqlite"
+
+    @property
+    def spots_path(self) -> Path:
+        return self.root / "config" / "spots.csv"
 
     def site(self, site_id: str) -> Site:
         for s in self.sites:
@@ -74,29 +112,70 @@ def _yaml(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
-def _site(d: dict) -> Site:
-    phen = tuple(d.get("phenomena") or ())
-    bad = [p for p in phen if p not in PHENOMENA]
-    if bad:
-        raise ValueError(f"site {d.get('id')}: unknown phenomena {bad}")
-    view = d.get("view_az") or [0, 360]
-    if len(view) != 2:
-        raise ValueError(f"site {d.get('id')}: view_az needs two numbers")
-    return Site(
-        id=str(d["id"]),
-        name=str(d.get("name", d["id"])),
-        lat=None if d.get("lat") is None else float(d["lat"]),
-        lon=None if d.get("lon") is None else float(d["lon"]),
-        elev_m=float(d.get("elev_m") or 0.0),
-        type=str(d.get("type", "unknown")),
-        phenomena=phen,
-        view_az=(float(view[0]), float(view[1])),
-        horizon_deg=float(d.get("horizon_deg") or 0.0),
-        light_index=None if d.get("light_index") is None else float(d["light_index"]),
-        enabled=bool(d.get("enabled", True)),
-        source=str(d.get("source", "")),
-        notes=str(d.get("notes", "")),
-    )
+def site_id(lat: float, lon: float) -> str:
+    return f"s{round(lat * 1000):05d}_{round(lon * 1000):06d}"
+
+
+def read_spots(path: Path) -> list[tuple[Entry, float, float]]:
+    out = []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        for i, row in enumerate(csv.reader(f)):
+            if i == 0 or not row or not row[0].strip():
+                continue
+            sheet, region, rank, name, lat, lon = (c.strip() for c in row[:6])
+            ph = SHEET_PHENOMENA.get(sheet)
+            if ph is None:
+                raise ValueError(f"spots.csv line {i + 1}: unknown 天氣景觀 {sheet!r}")
+            if region not in REGIONS:
+                raise ValueError(f"spots.csv line {i + 1}: unknown 區域 {region!r}")
+            la, lo = float(lat), float(lon)
+            if not (21.0 <= la <= 26.5 and 119.0 <= lo <= 122.5):
+                raise ValueError(f"spots.csv line {i + 1}: {name} ({la}, {lo}) is outside Taiwan")
+            out.append((Entry(ph, region, int(rank), name), la, lo))
+    return out
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes()).hexdigest()[:12]
+
+
+def build_sites(spots: list[tuple[Entry, float, float]], attrs: dict | None) -> list[Site]:
+    groups: dict[tuple[float, float], list[Entry]] = {}
+    for e, la, lo in spots:
+        groups.setdefault((round(la, 4), round(lo, 4)), []).append(e)
+    sites = []
+    for (la, lo), entries in groups.items():
+        sid = site_id(la, lo)
+        names = Counter(e.name for e in entries)
+        top = max(names.values())
+        name = max((n for n, c in names.items() if c == top), key=lambda n: (len(n), n))
+        phen = tuple(p for p in PHENOMENA if any(e.phenomenon == p for e in entries))
+        a = (attrs or {}).get(sid) or {}
+        hz = a.get("horizon")
+        sites.append(Site(
+            id=sid, name=name, lat=la, lon=lo, phenomena=phen, entries=tuple(entries),
+            elev_m=None if a.get("elev_m") is None else float(a["elev_m"]),
+            horizon=None if not hz else tuple(float(x) for x in hz),
+            light_index=None if a.get("light_index") is None else float(a["light_index"]),
+            type=str(a.get("type") or "unknown"),
+            coast_km=None if a.get("coast_km") is None else float(a["coast_km"]),
+            light_ref=str(a.get("light_ref") or ""),
+        ))
+    return sorted(sites, key=lambda s: s.id)
+
+
+def load_attrs(home: Path, spots_hash: str) -> tuple[dict, dict]:
+    p = home / ATTRS_FILE
+    if not p.exists():
+        return {}, {}
+    try:
+        body = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return {}, {}
+    meta = {k: v for k, v in body.items() if k != "sites"}
+    if body.get("spots_hash") != spots_hash:
+        return {}, {**meta, "stale": True}
+    return body.get("sites") or {}, meta
 
 
 def load(root: Path | str | None = None, home: Path | str | None = None) -> Settings:
@@ -104,17 +183,19 @@ def load(root: Path | str | None = None, home: Path | str | None = None) -> Sett
     home = Path(home or os.environ.get("SKYGLOW_HOME") or root / "var")
     home.mkdir(parents=True, exist_ok=True)
     cfg = root / "config"
-    sites = [_site(d) for d in _yaml(cfg / "sites.yaml").get("sites", [])]
-    ids = [s.id for s in sites]
-    if len(ids) != len(set(ids)):
-        raise ValueError("duplicate site ids in sites.yaml")
+    spots_path = cfg / "spots.csv"
+    spots = read_spots(spots_path)
+    h = file_hash(spots_path)
+    attrs, meta = load_attrs(home, h)
     cams = _yaml(cfg / "cameras.yaml")
     return Settings(
         root=root,
         home=home,
-        sites=sites,
+        sites=build_sites(spots, attrs),
         models=_yaml(cfg / "models.yaml"),
         scoring=_yaml(cfg / "scoring.yaml"),
         cameras=cams.get("cameras", []) or [],
         camera_cfg={k: v for k, v in cams.items() if k != "cameras"},
+        spots_hash=h,
+        attrs_meta=meta,
     )

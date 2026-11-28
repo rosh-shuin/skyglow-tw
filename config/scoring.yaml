@@ -28,14 +28,14 @@ fire:
     pm25: [15, 75, 0.5]
     rh2m: [75, 95, 0.6]
     floor: 0.2
-  geom:
-    outside_view_factor: 0.3
-    horizon_limit_deg: 2.0
-    horizon_factor: 0.7
+  geom:                         # terrain horizon toward the sun (DEM): no penalty up to free_deg, blocked_factor from blocked_deg
+    free_deg: 1.0
+    blocked_deg: 6.0
+    blocked_factor: 0.5
   exponents: {canvas: 1.0, path: 1.0, overhead: 1.0, clarity: 1.0, geom: 1.0}
 
 sea:
-  slot_hours: [20, 21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  sunrise_window_h: [-1, 2]     # 日出雲海: clock hours overlapping sunrise - 1 h .. sunrise + 2 h
   saturated_rh: 95
   layer: [92, 2]
   top_low: [50, 50]
@@ -49,7 +49,6 @@ glaze:
   dark: [-12, -18, 0.8]
   thick_low: [150, 50]
   thick_high: [1500, 300]
-  default_light_index: 0.5
 
 ensemble:
   confidence_std: [10, 20]
@@ -96,17 +95,9 @@ calibration:
 
 observations:
   # 日出日落：附近機場 METAR（IEM 全球存檔；AWC 為備援），取最接近太陽事件時刻、前後 45 分鐘內的一筆。
-  # 2026-11-28 實查：IEM 的臺灣站只有 RCTP、RCSS、RCFN、RCMQ、RCNN、RCKH、RCQC 有資料；
-  # 嘉義 RCKU 的存檔停在 2014，花蓮 RCYU 在 AWC 也查無報文（兩者都不對外發布）。
-  # 所以太平雲梯（最近的 RCMQ、RCNN 都在 75 km 外）和武嶺（35 km 外、海拔差 3000 m）不做機場條件比對。
-  metar_stations:
-    bali_ferry: [RCTP, RCSS]        # 桃園機場在八里西南約 23 km，正是冬季日落方向
-    datun: [RCSS, RCTP]             # 松山機場約 12 km
-    sanxiantai: [RCFN]              # 臺東豐年機場約 50 km（偏遠，網頁會註明）
-  airport_elev_m: {RCTP: 33, RCSS: 6, RCFN: 41, RCMQ: 201, RCNN: 17, RCKH: 9}   # IEM 測站資料的標高
-  no_metar_reason:                  # 網頁上和這些觀測點的歷史一起顯示
-    taiping_skybridge: 最近有發布報文的機場（清泉崗、臺南）都在 75 km 外；嘉義機場不對外發布
-    wuling: 最近的機場在 35 km 外、海拔差 3000 m，雲況代表性不夠
+  # 用哪些機場由 IEM 的臺灣測站表自動選（ingest/airports.py）：仍在發報、距離與高度差都在下面的上限內。
+  airport_max_km: 60
+  airport_max_dz_m: 1500
   max_offset_min: 45
   delay_min: 45                     # 太陽事件後多久才去抓
   lookback_days: 60

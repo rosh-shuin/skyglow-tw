@@ -19,6 +19,7 @@ Labels are stored with sources `obs_metar` and `obs_station` and quality `qualit
 from __future__ import annotations
 
 from .. import db, redact, timeutil
+from ..ingest import airports
 from ..ingest import metar as metar_mod
 
 SOURCE_METAR = "obs_metar"
@@ -68,13 +69,15 @@ def _insert(conn, w, source: str, occurred: int, grade: int, quality: float, ann
 def label_fire(conn, settings, transport, now: int, lookback_days: float | None = None) -> dict:
     """METAR labels for past sunrise/sunset windows that have none yet; fetches only the reports it needs."""
     cfg = _cfg(settings)
-    stations = {k: list(v) for k, v in (cfg.get("metar_stations") or {}).items() if v}
+    network = airports.network(conn, transport, now)
+    stations, _ = airports.assign(settings.active_sites, network, float(cfg.get("airport_max_km", 60)),
+                                  float(cfg.get("airport_max_dz_m", 1500)))
     if not stations:
-        return {"windows": 0, "labeled": 0}
+        return {"windows": 0, "labeled": 0, "airports": len(network)}
     lookback = float(lookback_days or cfg.get("lookback_days", 60))
     delay = int(float(cfg.get("delay_min", 45)) * 60)
     offset = int(float(cfg.get("max_offset_min", 45)) * 60)
-    elev_air = {k: float(v) for k, v in (cfg.get("airport_elev_m") or {}).items()}
+    elev_air = {a["id"]: float(a["elev_m"]) for a in network if a.get("elev_m") is not None}
     tried = db.loads(db.get_meta(conn, "metar_tried", "") or "null") or {}
     marks = ",".join("?" * len(stations))
     rows = [dict(r) for r in conn.execute(

@@ -5,21 +5,22 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
 from . import __version__, cameras as cammod, crypto, db, preflight, redact, settings as settings_mod, timeutil
-from .ingest import references
+from .ingest import airports, meteoblue
 from .mathutil import weighted_mean
 from .models import physics, registry
 from .verify import backtest
 
-LABELS = {"FIRE_SS": "日落火燒雲", "FIRE_SR": "朝燒", "SEA": "雲海", "GLAZE": "琉璃光"}
+LABELS = {"FIRE_SR": "日出火燒雲", "FIRE_SS": "日落火燒雲", "SEA": "日出雲海", "GLAZE": "琉璃光"}
+PAGES = {"FIRE_SR": "fire-sunrise.html", "FIRE_SS": "fire-sunset.html", "SEA": "sea.html", "GLAZE": "glaze.html"}
 ORDER = ("canvas", "path", "overhead", "clarity", "geom", "layer", "top", "flat", "view", "sea", "light", "thickness",
          "dark")
 ROLLUP_KEYS = ("n", "n_windows", "n_pos", "brier", "brier_clim", "bss", "logloss", "auc", "pr_auc", "ece",
                "peak_err_med_min", "hit_precision", "hit_recall")
+FIRE = ("FIRE_SS", "FIRE_SR")
 
 
 def _r(x, nd: int = 2):
@@ -50,23 +51,16 @@ def best_period(items: list[dict], ratio: float = 0.8, floor: float = 1.0) -> di
             "peak_hour": items[i]["hour"], "score": top, "p": items[i]["p"]}
 
 
-def site_references(settings, site, refs: dict | None) -> dict:
-    cfg = settings.models.get("references") or {}
-    images = (refs or {}).get(site.id)
-    if images is None:
-        folder = settings.home / "export" / "refs"
-        images = []
-        for provider in ("meteoblue", "meteograms"):
-            found = references.existing(folder, f"{site.id}_{provider}") if folder.exists() else None
-            if found is not None:
-                images.append({"provider": provider, "src": f"refs/{found.name}",
-                               "link": references.links(site)[0]["url"] if provider == "meteoblue" else "https://meteograms.com/"})
-    return {"links": references.links(site) if cfg.get("meteoblue_pages", True) else [], "images": images}
+def site_links(site) -> list[dict]:
+    """Reference pages for the same spot (links only; nothing fetched from them)."""
+    return [{"label": "meteoblue 7 日", "url": meteoblue.page_url(site, "week")},
+            {"label": "meteoblue 多模式", "url": meteoblue.page_url(site, "forecast/multimodel")},
+            {"label": "Meteograms", "url": "https://meteograms.com/"}]
 
 
-def site_history(conn, settings, now: int, days: int = 30) -> dict:
-    """The last `days` days per site: each window's last forecast before it started and what the best available label
-    (report, checked camera judge, observed conditions) says happened. Real records only; gaps stay gaps."""
+def site_history(conn, settings, now: int, days: int = 14) -> dict:
+    """The last `days` days per site and phenomenon: each window's last forecast before it started and what the best
+    available label (report, checked camera judge, observed conditions) says happened. Real records only."""
     allowed, _ = backtest.allowed_sources(conn, settings.scoring["calibration"])
     labels = backtest.best_labels(conn, allowed)
     since = now - days * 86400
@@ -80,20 +74,19 @@ def site_history(conn, settings, now: int, days: int = 30) -> dict:
         p, lab = preds.get(w["window_id"]), labels.get(w["window_id"])
         if p is None and lab is None:
             continue
-        site = out.setdefault(w["site_id"], {"fire": [], "SEA": {}, "GLAZE": {}})
+        per = out.setdefault(w["site_id"], {}).setdefault(w["phenomenon"], {})
         obs = None if lab is None else {"occurred": int(lab["occurred"]), "grade": lab["grade"], "source": lab["source"]}
-        if w["phenomenon"] in ("FIRE_SS", "FIRE_SR"):
+        if w["phenomenon"] in FIRE:
             note = conn.execute("SELECT note FROM label WHERE window_id=? AND source=?",
                                 (w["window_id"], lab["source"])).fetchone() if lab else None
             if obs is not None and note is not None:
                 obs["note"] = note[0]
-            site["fire"].append({"date": w["target_key"], "ph": w["phenomenon"],
-                                 "score": _r(p["score"], 1) if p else None, "origin": p["origin"] if p else None,
-                                 "lead_h": _r(p["lead_h"], 1) if p else None, "obs": obs})
+            per[w["target_key"]] = {"date": w["target_key"], "score": _r(p["score"], 1) if p else None,
+                                    "origin": p["origin"] if p else None, "obs": obs}
         else:
-            day = w["target_key"][:10]
-            d = site[w["phenomenon"]].setdefault(day, {"date": day, "max": None, "best_hour": None, "hours": 0,
-                                                       "labeled": 0, "occurred": 0, "origin": None})
+            day = timeutil.iso_local(w["ref_ts"])[:10]
+            d = per.setdefault(day, {"date": day, "max": None, "best_hour": None, "hours": 0, "labeled": 0,
+                                     "occurred": 0, "origin": None})
             if p is not None and p["score"] is not None:
                 d["hours"] += 1
                 if d["max"] is None or p["score"] > d["max"]:
@@ -101,10 +94,7 @@ def site_history(conn, settings, now: int, days: int = 30) -> dict:
             if obs is not None:
                 d["labeled"] += 1
                 d["occurred"] += obs["occurred"]
-    for site in out.values():
-        for ph in ("SEA", "GLAZE"):
-            site[ph] = [site[ph][k] for k in sorted(site[ph])]
-    return out
+    return {sid: {ph: [v[k] for k in sorted(v)] for ph, v in per.items()} for sid, per in out.items()}
 
 
 def accuracy_summary(conn) -> dict:
@@ -112,20 +102,8 @@ def accuracy_summary(conn) -> dict:
     return db.loads(db.get_meta(conn, "condition_bins")) or {}
 
 
-def build_forecast(conn, settings, now: int, notes: list[str] | None, refs: dict | None = None) -> dict:
-    latest = conn.execute("SELECT MAX(issue_time) FROM prediction WHERE origin='live'").fetchone()[0]
-    phys = registry.champion(conn, registry.PHYSICS)
-    out = {"generated_at": timeutil.iso_local(now), "issue_time": timeutil.iso_local(latest), "version": __version__,
-           "stages": stages(conn), "physics_version": phys["model_version"] if phys else None,
-           "notes": list(notes or []), "sources": {"models": [], "meteoblue": False}, "sites": [],
-           "site_list": [{"site_id": x.id, "name": x.name, "elev_m": x.elev_m, "phenomena": list(x.phenomena)}
-                         for x in settings.active_sites],
-           "history": site_history(conn, settings, now), "accuracy": accuracy_summary(conn),
-           "history_notes": {sid: {"fire": why} for sid, why in
-                             ((settings.scoring.get("observations") or {}).get("no_metar_reason") or {}).items()},
-           "last_run": _last_run(conn)}
-    if latest is None:
-        return out
+def _latest_items(conn, settings, latest: int) -> tuple[dict, dict]:
+    """{window_id: published item} for the newest live issue, plus the members kept in the background."""
     params = registry.physics_params(conn)
     weights = physics.model_weights(settings, params)
     # background members are scored and kept, but stay out of the published score until backtests let them in
@@ -138,47 +116,115 @@ def build_forecast(conn, settings, now: int, notes: list[str] | None, refs: dict
             bg_of.setdefault(r["window_id"], []).append(r["model"])
             continue
         comps.setdefault(r["window_id"], []).append((r["model"], db.loads(r["components"])))
+    feats = {}
+    for r in conn.execute("""SELECT window_id, features FROM feature_snapshot WHERE issue_time=? AND model IN
+            (SELECT model FROM feature_snapshot WHERE issue_time=? LIMIT 1)""", (latest, latest)):
+        f = db.loads(r["features"]) or {}
+        feats[r["window_id"]] = {k: f.get(k) for k in ("horizon_deg_at_sun", "sun_az_deg") if f.get(k) is not None}
     rank = {m: i for i, m in enumerate([*settings.model_ids, "meteoblue"])}
-    used = sorted({m for lst in comps.values() for m, _ in lst}, key=lambda m: rank.get(m, len(rank)))
-    bg_used = sorted({m for lst in bg_of.values() for m in lst})
-    out["sources"] = {"models": [m for m in used if m != "meteoblue"], "meteoblue": "meteoblue" in used,
-                      "background": bg_used}
-    by_site: dict[str, dict] = {}
+    items: dict = {}
+    used: set = set()
     rows = conn.execute(
         """SELECT p.*, w.start_ts, w.end_ts, w.ref_ts, w.sun_az FROM prediction p JOIN event_window w
         ON w.window_id=p.window_id WHERE p.issue_time=? AND p.origin='live' ORDER BY w.start_ts""", (latest,)).fetchall()
     for p in rows:
         cl = comps.get(p["window_id"], [])
+        used |= {m for m, _ in cl}
         keys = sorted(cl[0][1], key=lambda k: ORDER.index(k) if k in ORDER else len(ORDER)) if cl else []
         mean_c = {k: _r(weighted_mean([c.get(k) for _, c in cl], [weights.get(m, 1.0) for m, _ in cl]), 3) for k in keys}
-        item = {"window_id": p["window_id"], "phenomenon": p["phenomenon"], "label": LABELS[p["phenomenon"]],
+        item = {"window_id": p["window_id"], "site_id": p["site_id"], "phenomenon": p["phenomenon"],
                 "score": _r(p["score"], 1), "p": _r(p["p"], 3), "stage": p["p_source"], "confidence": p["confidence"],
                 "spread": _r(p["spread"], 1), "n_models": p["n_models"], "lead_h": _r(p["lead_h"], 1),
                 "members": sorted((m for m, _ in cl), key=lambda m: rank.get(m, len(rank))), "components": mean_c,
-                "background": sorted(bg_of.get(p["window_id"], [])),
-                "ask_report": p["p"] is not None and 0.35 <= p["p"] <= 0.65}
-        bucket = by_site.setdefault(p["site_id"], {"fire": [], "SEA": [], "GLAZE": []})
-        if p["phenomenon"] in ("FIRE_SS", "FIRE_SR"):
-            item.update({"date": p["target_key"], "start": timeutil.iso_local(p["start_ts"]),
-                         "end": timeutil.iso_local(p["end_ts"]), "ref": timeutil.iso_local(p["ref_ts"]),
+                "background": sorted(bg_of.get(p["window_id"], [])), "ts": p["start_ts"],
+                "start": timeutil.iso_local(p["start_ts"]), "end": timeutil.iso_local(p["end_ts"]),
+                **feats.get(p["window_id"], {})}
+        if p["phenomenon"] in FIRE:
+            item.update({"date": p["target_key"], "ref": timeutil.iso_local(p["ref_ts"]),
                          "peak": timeutil.iso_local(p["peak_ts"]), "peak_lo": timeutil.iso_local(p["peak_lo_ts"]),
                          "peak_hi": timeutil.iso_local(p["peak_hi_ts"]),
-                         "light_edge": timeutil.iso_local(p["light_edge_ts"]),
-                         "light_edge_kind": "last" if p["phenomenon"] == "FIRE_SS" else "first",
-                         "sun_az": _r(p["sun_az"], 1)})
-            bucket["fire"].append(item)
+                         "light_edge": timeutil.iso_local(p["light_edge_ts"]), "sun_az": _r(p["sun_az"], 1)})
         else:
-            item.update({"hour": p["target_key"], "start": timeutil.iso_local(p["start_ts"]), "ts": p["start_ts"]})
-            bucket[p["phenomenon"]].append(item)
-    for site in settings.active_sites:
-        d = by_site.get(site.id)
-        if d is None:
-            continue
-        out["sites"].append({"site_id": site.id, "name": site.name, "lat": site.lat, "lon": site.lon,
-                             "elev_m": site.elev_m, "type": site.type, "phenomena": list(site.phenomena),
-                             "fire": d["fire"], "sea": d["SEA"], "glaze": d["GLAZE"],
-                             "sea_best": best_period(d["SEA"]), "glaze_best": best_period(d["GLAZE"]),
-                             "references": site_references(settings, site, refs)})
+            item["hour"] = p["target_key"]
+        items[p["window_id"]] = item
+    models = sorted(used, key=lambda m: rank.get(m, len(rank)))
+    return items, {"models": [m for m in models if m != "meteoblue"], "meteoblue": "meteoblue" in used,
+                   "background": sorted({m for lst in bg_of.values() for m in lst})}
+
+
+def spot_summary(ph: str, its: list[dict]) -> dict:
+    """What a spot's row shows: fire windows as they are; sunrise/night hours with their best stretch."""
+    if ph in FIRE:
+        return {"windows": its, "best": max(its, key=lambda x: x["score"]) if its else None}
+    by_day: dict = {}
+    for x in its:  # 琉璃光 nights run past midnight: an hour before noon belongs to the previous evening
+        key = timeutil.iso_local(x["ts"] - 12 * 3600)[:10] if ph == "GLAZE" else x["start"][:10]
+        by_day.setdefault(key, []).append(x)
+    days = []
+    for day in sorted(by_day):
+        lst = sorted(by_day[day], key=lambda x: x["ts"])
+        days.append({"date": day, "hours": lst, "best": best_period(lst, floor=0.0)})
+    best = max((x for x in its), key=lambda x: x["score"]) if its else None
+    return {"days": days, "best": best}
+
+
+def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, dict]:
+    """data/overview.json and one file per phenomenon (data/FIRE_SR.json ...), grouped by the regions and ranks of
+    config/spots.csv."""
+    latest = conn.execute("SELECT MAX(issue_time) FROM prediction WHERE origin='live'").fetchone()[0]
+    phys = registry.champion(conn, registry.PHYSICS)
+    base = {"generated_at": timeutil.iso_local(now), "issue_time": timeutil.iso_local(latest), "version": __version__,
+            "stages": stages(conn), "physics_version": phys["model_version"] if phys else None,
+            "last_run": _last_run(conn), "pages": PAGES, "labels": LABELS}
+    items, sources = _latest_items(conn, settings, latest) if latest is not None else ({}, {})
+    by_site: dict = {}
+    for it in items.values():
+        by_site.setdefault((it["site_id"], it["phenomenon"]), []).append(it)
+    history = site_history(conn, settings, now)
+    accuracy = accuracy_summary(conn)
+    terrain = db.loads(db.get_meta(conn, "terrain_status", "") or "null") or {}
+    out: dict = {}
+    overview = {**base, "notes": list(notes or []), "sources": sources, "phenomena": {}}
+    for ph in ("FIRE_SR", "FIRE_SS", "SEA", "GLAZE"):
+        regions = {r: [] for r in settings_mod.REGIONS}
+        missing = []
+        for site in settings.sites:
+            for e in site.entries:
+                if e.phenomenon != ph:
+                    continue
+                its = sorted(by_site.get((site.id, ph), []), key=lambda x: x["ts"])
+                row = {"rank": e.rank, "name": e.name, "site_id": site.id, "lat": site.lat, "lon": site.lon,
+                       "elev_m": site.elev_m, "type": site.type, "light_index": site.light_index,
+                       "active": site.active, **spot_summary(ph, its),
+                       "history": (history.get(site.id) or {}).get(ph, []), "links": site_links(site)}
+                if ph in FIRE and its:
+                    row["horizon_deg_at_sun"] = its[0].get("horizon_deg_at_sun")
+                if not site.active:
+                    missing.append(e.name)
+                regions[e.region].append(row)
+        for r in regions.values():
+            r.sort(key=lambda x: x["rank"])
+        fam = registry.family_of(settings).get(ph)
+        out[ph] = {**base, "phenomenon": ph, "label": LABELS[ph], "sources": sources,
+                   "regions": [{"region": r, "spots": regions[r]} for r in settings_mod.REGIONS],
+                   "accuracy": accuracy, "accuracy_family": fam, "no_terrain": missing,
+                   "terrain_computed": terrain.get("computed_at_local")}
+        ranked = []
+        seen = set()
+        for r in out[ph]["regions"]:
+            for sp in r["spots"]:
+                b = sp.get("best")
+                if b is None or sp["site_id"] in seen:
+                    continue
+                seen.add(sp["site_id"])
+                ranked.append({"name": sp["name"], "region": r["region"], "site_id": sp["site_id"],
+                               "score": b["score"], "p": b.get("p"), "start": b["start"],
+                               "peak": b.get("peak"), "hour": b.get("hour")})
+        ranked.sort(key=lambda x: -x["score"])
+        overview["phenomena"][ph] = {"label": LABELS[ph], "page": PAGES[ph], "top": ranked[:8],
+                                     "spots": sum(len(r["spots"]) for r in out[ph]["regions"]),
+                                     "forecast": len(ranked)}
+    out["overview"] = overview
     return out
 
 
@@ -195,8 +241,6 @@ def _last_run(conn) -> dict | None:
 def observations_status(conn, settings, now: int) -> dict:
     """What the observation labels did, where the airport reports and station history came from, and the summaries
     computed from them. Times are local; positions and elevations are as the archive reported them."""
-    from .mathutil import haversine_km
-
     st = db.loads(db.get_meta(conn, "obs_label_status")) or {}
     if st.get("at"):
         st["at_local"] = timeutil.iso_local(st["at"])
@@ -208,24 +252,12 @@ def observations_status(conn, settings, now: int) -> dict:
         if hist.get(k):
             hist[f"{k}_local"] = timeutil.iso_local(hist[k])
     ocfg = settings.scoring.get("observations") or {}
-    meta = db.loads(db.get_meta(conn, "metar_stations")) or {}
+    network = (db.loads(db.get_meta(conn, airports.META_KEY)) or {}).get("stations") or []
+    use, why = airports.assign(settings.active_sites, network, float(ocfg.get("airport_max_km", 60)),
+                               float(ocfg.get("airport_max_dz_m", 1500)))
     sites = {x.id: x for x in settings.sites}
-    metar = {}
-    for site_id, icaos in (ocfg.get("metar_stations") or {}).items():
-        site = sites.get(site_id)
-        rows = []
-        for icao in icaos or []:
-            m = meta.get(icao) or {}
-            dist = (round(haversine_km(site.lat, site.lon, m["lat"], m["lon"]), 1)
-                    if site is not None and m.get("lat") is not None and m.get("lon") is not None else None)
-            elev = m.get("elev_m")
-            rows.append({"icao": icao, "distance_km": dist,
-                         "elev_m": elev if elev is not None else (ocfg.get("airport_elev_m") or {}).get(icao),
-                         "elev_from": "iem" if elev is not None else "config"})
-        metar[site_id] = rows
-    # sites with sunrise/sunset windows but no airport configured, and why (shown with their history)
-    no_metar = {s.id: (ocfg.get("no_metar_reason") or {}).get(s.id) for s in settings.active_sites
-                if any(p.startswith("FIRE") for p in s.phenomena) and s.id not in metar}
+    metar = {sid: airports.distances(sites[sid], network, ids) for sid, ids in use.items()}
+    no_metar = why
     first = {r["source"]: r["first"] for r in conn.execute(
         "SELECT 'aux' AS source, MIN(issue_time) AS first FROM aux_feature")}
     return {"status": st, "history": hist, "metar_stations": metar, "no_metar": no_metar,
@@ -375,11 +407,8 @@ def background_status(conn, settings) -> dict:
         for roles in (obs.get("sites") or {}).values():
             for v in roles.values():
                 v["time"] = timeutil.iso_local(v.pop("ts")) if v.get("ts") else None
-    town = db.loads(db.get_meta(conn, "cwa_town_status")) or {}
-    if town.get("fetched_at"):
-        town["fetched_local"] = timeutil.iso_local(town["fetched_at"])
     return {"members": members, "aux": aux, "cwa_wrf": wrf, "cwa_wrf_error": db.loads(db.get_meta(conn, "cwa_wrf_error")),
-            "cwa_obs": obs, "cwa_town": town,
+            "cwa_obs": obs,
             "cwa_key": bool(os.environ.get(((settings.models.get("providers") or {}).get("cwa") or {}).get("api_key_env", "CWA_API_KEY")))}
 
 
@@ -414,6 +443,18 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
              "started_at": timeutil.iso_local(r["started_at"]), "steps": db.loads(r["steps"])}
             for r in conn.execute("SELECT * FROM run_log ORDER BY started_at DESC LIMIT 6")]
     used = conn.execute("SELECT COALESCE(SUM(weight),0) FROM nwp_run WHERE fetched_at>=?", (now - 86400,)).fetchone()[0]
+    by_kind: dict = {}
+    for r in conn.execute("SELECT kind, SUM(weight) AS w, COUNT(*) AS n FROM nwp_run WHERE fetched_at>=? GROUP BY kind",
+                          (now - 86400,)):
+        k = r["kind"].split(":")[0]
+        e = by_kind.setdefault(k, {"weight": 0.0, "fetches": 0})
+        e["weight"] = round(e["weight"] + float(r["w"] or 0.0), 1)
+        e["fetches"] += r["n"]
+    replay = db.loads(db.get_meta(conn, "replay_status")) or {}
+    if replay.get("at"):
+        replay["at_local"] = timeutil.iso_local(replay["at"])
+    terrain = db.loads(db.get_meta(conn, "terrain_status")) or {}
+    lags = db.loads(db.get_meta(conn, "model_lags")) or {}
     origins = {r["origin"]: {"n": r["n"], "issues": r["issues"], "first": timeutil.iso_local(r["lo"]),
                              "last": timeutil.iso_local(r["hi"])}
                for r in conn.execute("""SELECT origin, COUNT(*) AS n, COUNT(DISTINCT issue_time) AS issues,
@@ -426,8 +467,12 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
         "models": models,
         "labels": {"by_source": by_source, "allowed_sources": allowed, "agreement": agreement},
         "health": {**backtest.health(conn, now), "recent_runs": runs},
-        "budget": {"weighted_calls_24h": round(float(used), 1),
+        "budget": {"weighted_calls_24h": round(float(used), 1), "by_kind_24h": by_kind,
                    "limit_per_day": settings.models.get("budget", {}).get("per_day")},
+        "replay": replay,
+        "terrain": terrain,
+        "model_lags": lags,
+        "sites_total": len(settings.sites), "sites_active": len(settings.active_sites),
         "drift": db.loads(db.get_meta(conn, "drift")),
         "baselines": db.loads(db.get_meta(conn, "baselines")),
         "positive_only": db.loads(db.get_meta(conn, "positive_only")),
@@ -450,9 +495,12 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
 
 
 def build_sites(settings) -> list[dict]:
+    """Every spot of config/spots.csv with the attributes computed from data (terrain.py)."""
     return [{"site_id": s.id, "name": s.name, "lat": s.lat, "lon": s.lon, "elev_m": s.elev_m, "type": s.type,
-             "phenomena": list(s.phenomena), "view_az": list(s.view_az), "enabled": s.active, "source": s.source,
-             "notes": s.notes} for s in settings.sites]
+             "coast_km": s.coast_km, "light_index": s.light_index, "phenomena": list(s.phenomena),
+             "horizon_max": None if not s.horizon else max(s.horizon), "horizon": list(s.horizon or []),
+             "entries": [{"phenomenon": e.phenomenon, "region": e.region, "rank": e.rank, "name": e.name}
+                         for e in s.entries], "enabled": s.active} for s in settings.sites]
 
 
 def _write(path: Path, obj) -> None:
@@ -461,9 +509,14 @@ def _write(path: Path, obj) -> None:
     os.replace(tmp, path)
 
 
-def export(conn, settings, now: int, notes: list[str] | None = None, refs: dict | None = None) -> Path:
+DATA_FILES = ("overview.json", "FIRE_SR.json", "FIRE_SS.json", "SEA.json", "GLAZE.json", "metrics.json",
+              "sites.json", "review.json", "candidates.json")
+
+
+def export(conn, settings, now: int, notes: list[str] | None = None) -> Path:
     out = settings.dir("export")
-    _write(out / "forecast.json", build_forecast(conn, settings, now, notes, refs))
+    for name, body in build_pages(conn, settings, now, notes).items():
+        _write(out / f"{name}.json", body)
     _write(out / "metrics.json", build_metrics(conn, settings, now, notes))
     _write(out / "sites.json", build_sites(settings))
     thumbs = out / "thumbs"
@@ -496,15 +549,12 @@ def build_site(settings) -> Path:
     shutil.copytree(settings.root / "site", out)
     data = out / "data"
     data.mkdir(exist_ok=True)
-    for name in ("forecast.json", "metrics.json", "sites.json", "review.json", "candidates.json"):
+    for name in DATA_FILES:
         src = settings.home / "export" / name
         if src.exists():
             shutil.copy2(src, data / name)
     if (settings.home / "export" / "thumbs").exists():
         shutil.copytree(settings.home / "export" / "thumbs", data / "thumbs", dirs_exist_ok=True)
-    refs = settings.home / "export" / "refs"
-    if refs.exists():
-        shutil.copytree(refs, out / "refs", dirs_exist_ok=True)
     (out / ".nojekyll").write_text("", encoding="utf-8")
     scrub_tree(out)
     return out
@@ -532,43 +582,17 @@ def scrub_tree(folder: Path) -> list[str]:
     return hits
 
 
-def _git(args: list[str], cwd: Path, secret: str | None = None) -> None:
-    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
-    if res.returncode != 0:
-        msg = (res.stderr or res.stdout or "").strip()
-        if secret:
-            msg = msg.replace(secret, "***")
-        raise RuntimeError(f"git {args[0]} failed: {msg[:500]}")
-
-
-def push(out: Path, repo: str, token: str, settings, now: int) -> None:
-    work = settings.home / "publish_git"
-    _rmtree(work)
-    shutil.copytree(out, work)
-    _git(["init", "-q"], work)
-    _git(["checkout", "-q", "-b", "main"], work)
-    _git(["add", "-A"], work)
-    _git(["-c", "user.name=skyglow-bot", "-c", "user.email=skyglow-bot@users.noreply.github.com", "commit", "-q",
-          "-m", f"forecast {timeutil.iso_local(now)}"], work)
-    _git(["push", "-q", "--force", f"https://x-access-token:{token}@github.com/{repo}.git", "main"], work, secret=token)
-
-
 def main() -> int:
+    """Build the static site from the last export (python -m skyglow.publish)."""
     s = settings_mod.load()
     conn = db.connect(s.db_path)
     now = timeutil.now_ts()
     try:
-        if not (s.home / "export" / "forecast.json").exists():
+        if not (s.home / "export" / "overview.json").exists():
             export(conn, s, now)
     finally:
         conn.close()
-    out = build_site(s)
-    repo, token = os.environ.get("SITE_REPO"), os.environ.get("PAGES_TOKEN")
-    if not repo or not token:
-        print(f"SITE_REPO or PAGES_TOKEN not set; site built at {out}")
-        return 0
-    push(out, repo, token, s, now)
-    print(f"published to {repo}")
+    print(f"site built at {build_site(s)}")
     return 0
 
 
