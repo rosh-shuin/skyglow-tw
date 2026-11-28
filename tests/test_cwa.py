@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from skyglow import db, timeutil
-from skyglow.features import aux
+from skyglow.features import background as aux
 from skyglow.ingest import cwa
 from skyglow.models import physics
 from skyglow.verify import backtest

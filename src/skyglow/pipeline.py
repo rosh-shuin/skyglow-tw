@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from . import cameras as cammod
 from . import db, preflight, publish, redact, timeutil, windows as winmod
-from .features import aux
+from .features import background as aux
 from .geo import lightpath
 from .ingest import frames, references
 from .ingest import meteoblue as mb

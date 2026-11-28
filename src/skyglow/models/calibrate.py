@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from .. import db
-from ..features import aux
+from ..features import background as aux
 from ..mathutil import logit, sigmoid
 from ..timeutil import day_of_year
 

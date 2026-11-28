@@ -26,13 +26,13 @@
 | 事件式驗證：門檻掃描（命中率、誤報率、CSI、ETS、HSS、PSS）、相對經濟價值、Murphy 分解、峰值 ±10 分命中率、強事件、只有正例的百分位、基準比較 | 已實作 | `verify/events.py`、`verify/backtest.py` |
 | 邏輯迴歸校準、挑戰者／冠軍、bootstrap、線上更新、自動回退 | 已實作，待標註 | `verify/backtest.py`、`models/calibrate.py` |
 | Δ（峰值俯角偏移）與模式權重學習、PSI 漂移、主動學習清單 | 已實作，待標註 | `models/physics.py`、`verify/backtest.py` |
-| 雲端執行：每小時預測、事件窗前才啟動的擷取 job、每晚學習併入每小時 job | 已實作；actionlint／shellcheck 通過，**未在 GitHub 上實跑** | `.github/workflows/` |
+| 雲端執行：每小時預測、事件窗前才啟動的擷取 job、每晚學習併入每小時 job | 已實作；`probe` 已在 GitHub 上跑過，其餘 workflow 尚未完整跑過 | `.github/workflows/` |
 | 狀態保存：資料庫與近 2 天原始回應打包成 Release 資產，下一小時取回 | 已實作 | `state.py` |
 | 網頁操作：判讀器抽查、找鏡頭、核准／移除鏡頭（開 issue → `intake` 寫回 repo） | 已實作 | `site/ops.js`、`intake.py` |
 | 影像只存加密縮圖（AES-256-GCM，瀏覽器內解密）；沒有密碼就完全不存影像 | 已實作 | `crypto.py`、`ingest/frames.py` |
 | API 金鑰遮蔽：錯誤訊息、資料庫副本、網頁檔案上線前檢查 | 已實作 | `redact.py` |
 | 氣象署 WRF 3 km（雲量、濕度剖面、光路格點）當背景模式成員 | 已實作；變數清單未用真檔確認 | `ingest/cwa.py` |
-| 氣象署自動站觀測、鄉鎮預報當校準的背景特徵 | 已實作；JSON 結構未用真金鑰確認 | `ingest/cwa.py`、`features/aux.py` |
+| 氣象署自動站觀測、鄉鎮預報當校準的背景特徵 | 已實作；JSON 結構未用真金鑰確認 | `ingest/cwa.py`、`features/background.py` |
 | METAR、Himawari、探空即時修正與成分驗證 | 未實作（階段 2） | — |
 | 衛星判讀雲海（Himawari）、DEM 地平線、VIIRS 燈光指數、LightGBM | 未實作（階段 2–3） | 目前燈光指數與地平線仰角是設定檔裡的假設值 |
 
@@ -78,6 +78,7 @@
 | `probe.yml` | 手動 | 資料來源連線測試 |
 | `nightly.yml` | 手動 | 立刻跑一次每晚學習並備份（平常已併在每小時 job 裡） |
 | `bootstrap.yml` | 手動 | 上線前檢查 → 歷史重播 → 第一次預測 |
+| `test.yml` | push、手動 | 離線測試；檔案缺漏或壞掉會在 push 後幾分鐘內顯示，不必等到下一次每小時執行 |
 
 `hourly`、`nightly`、`bootstrap` 共用 concurrency group `skyglow-state`，不會同時改資料庫；擷取 job 不碰資料庫，只上傳檔案。
 
@@ -135,7 +136,8 @@ skyglow-tw/
 │  ├─ discover.yml         找地點附近的公路局鏡頭，產生候選清單
 │  ├─ probe.yml            手動：各資料來源在 GitHub runner 上連不連得到
 │  ├─ nightly.yml          手動：立刻跑一次每晚學習並備份
-│  └─ bootstrap.yml        手動：上線前檢查 → 歷史重播 → 第一次預測
+│  ├─ bootstrap.yml        手動：上線前檢查 → 歷史重播 → 第一次預測
+│  └─ test.yml             push 時跑離線測試
 ├─ config/
 │  ├─ sites.yaml           地點：座標與海拔附來源；視野方位、地平線、燈光指數為假設值
 │  ├─ models.yaml          API 端點、模式、變數、等壓面、更新頻率、額度、preflight、hindcast、meteoblue、氣象署、狀態檔、對照圖
@@ -177,7 +179,7 @@ skyglow-tw/
 │  │  ├─ fire.py           火燒雲五成分
 │  │  ├─ sea.py            雲海四成分
 │  │  ├─ glaze.py          琉璃光四成分
-│  │  └─ aux.py            校準用背景特徵：鄉鎮預報降雨機率與天氣描述、測站濕度
+│  │  └─ background.py     校準用背景特徵：鄉鎮預報降雨機率與天氣描述、測站濕度
 │  ├─ models/
 │  │  ├─ physics.py        多模式合成（背景成員只算不併）、信心、峰值區間；Δ、模式權重與背景成員評估
 │  │  ├─ calibrate.py      邏輯迴歸（IRLS＋ridge）、SGD、滾動樣本外預測
@@ -199,7 +201,7 @@ skyglow-tw/
 │  ├─ run_hourly.py
 │  ├─ run_nightly.py       --if-due：每天一次，給每小時 job 呼叫
 │  └─ capture.py           擷取入口：--check 看要不要派發、--until 擷取到事件窗結束
-├─ tests/                  96 個離線測試；synthetic.py 是只給測試用的假 API
+├─ tests/                  99 個離線測試；synthetic.py 是只給測試用的假 API
 ├─ pyproject.toml
 ├─ requirements.txt
 └─ requirements-dev.txt
@@ -247,7 +249,7 @@ flowchart LR
   CAP[capture] --> FR
   FR --> CRY[crypto]
   PL --> CWA[ingest.cwa] --> TR
-  PL --> AUX[features.aux]
+  PL --> AUX[features.background]
   CAL --> AUX
   ST[state] --> INB[ingest.inbox] --> FR
   ST --> RED[redact]
@@ -323,7 +325,7 @@ flowchart LR
 | Open-Meteo Air Quality API（CAMS） | AOD、PM2.5 | 無金鑰 | 重播時非單一 run |
 | meteoblue Free Weather API `clouds-3h` | **背景成員**：只換掉觀測點的低／中／高雲（3 小時一筆，內插到事件時刻），剖面與光路仍用 Open-Meteo 平均；資料超過 48 小時不用 | Secret `METEOBLUE_API_KEY` | 免費一年、1,000 萬 credits；每次呼叫扣 credits，預設每日最多 3 次、各地點輪流；網頁標示 meteoblue 並連回 |
 | 氣象署 WRF 3 km（M-A0064） | **背景成員**：地點剖面（濕度、溫度、風、重力位高度）與光路格點的低／中／高雲；檔案沒有雲量欄位時由相對濕度推算（Sundqvist） | 不需金鑰（AWS 公開資料湖 `s3://cwaopendata`） | 每 6 小時一個預報時間，日出日落時刻的雲量是 6 小時間隔內插，比 Open-Meteo 的逐時粗 |
-| 氣象署自動站觀測（O-A0003-001 十分鐘、O-A0001-001 逐時） | **背景特徵**：觀測點附近、上方（海拔較高）、下方（海拔低 500 m 以上）測站的相對濕度；只用在事件前 3 小時內 | Secret `CWA_API_KEY` | 測站離觀測點最遠 20 km |
+| 氣象署自動站觀測（O-A0003-001 十分鐘、O-A0001-001 逐時） | **背景特徵**：觀測點附近測站的相對濕度，分成「差不多高或更高」（海拔不低於觀測點減 300 m）與「低 500 m 以上」兩組；只用在事件前 3 小時內 | Secret `CWA_API_KEY` | 測站離觀測點最遠 20 km |
 | 氣象署鄉鎮預報（F-D0047-089，臺灣未來 3 天） | **背景特徵**：降雨機率、天氣描述換成的雲量等級、是否有雨 | 同上 | 沒有雲量欄位，只有文字的天氣現象；3 小時一筆 |
 | meteoblue 網站頁面 | 每個地點的「7 日」「多模式」連結 | 無 | 只是連結 |
 | meteoblue Image API `images/meteogram` | 氣象圖，人工對照 | 同一把金鑰；`references.meteoblue_images.enabled: true` | 也扣 credits，預設關閉；圖會放上公開網頁，請先確認你的金鑰方案允許公開顯示 |
@@ -651,8 +653,8 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 - 很多道路鏡頭夜間切換成紅外線黑白畫面，琉璃光的暖色特徵會失效，只剩亮度訊號。
 - 擷取時間記的是下載時間；快照本身若有快取延遲，文件沒寫，無法校正。
 - 公路局沒有寫快照的使用頻率上限；本系統每支鏡頭最快 2 分鐘一張、只在事件窗內，屬保守用量。
-- 整套 workflow 沒有在 GitHub 上實跑過：`actionlint`（含 shellcheck）檢查通過、Python 部分有 96 個離線測試，但 Release 上傳、Pages 部署、issue 觸發都只用假的 GitHub API 測過。
-- 公路局快照從 GitHub runner（Azure 機房，多在美國）連不連得到：沒有實測，`probe` 會回答。
+- 2026-11-28 第一次在 GitHub 上跑 `probe`：Open-Meteo、公路局清單（2,360 支）與一張快照、氣象署 WRF（AWS，6 小時預報檔 182 MB）、氣象署測站（363 站）都連得到。其餘 workflow 還沒有完整跑過；Release 上傳、Pages 部署、issue 觸發只用假的 GitHub API 測過。
+- 公路局：從 GitHub runner 抓得到單張快照，但事件窗內連續擷取會不會被限速還沒測。
 - 氣象署 WRF 的檔名（`Model/M-A0064-{預報時數:03d}.grb2`）、sidecar `.json` 的欄位，來自第三方程式碼與 [Windy 論壇貼文](https://community.windy.com/topic/31647/numerical-models-from-central-weather-administration-taiwan)（該文說 3 km 為 M-A0064、在 `s3://cwaopendata/Model/`、一天 4 次、預報間隔 6 小時）。GRIB2 裡實際有哪些變數（有沒有雲量、哪些等壓面）也沒有用真檔確認；程式把實際清單寫進 `cwa_wrf_inventory`，沒有雲量就用相對濕度推算（Sundqvist，臨界值低／中／高雲 0.80／0.70／0.60 是假設），網頁會標示是哪一種。
 - 氣象署 API（測站、鄉鎮預報）的 JSON 結構：解析器同時接受兩種大小寫的欄位名稱，但沒有用真授權碼測過；鄉鎮預報天氣描述換成雲量等級的對照表是自訂的。
 - 60 天規則下，bot 推的空 commit 算不算「活動」：沒有查到 GitHub 的說明。
@@ -668,13 +670,13 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest            # 96 個測試，約 1 分鐘
+python -m pytest            # 99 個測試，約 1 分鐘
 actionlint .github/workflows/*.yml   # 選用：workflow 語法與 shell 檢查
 ```
 
 全部離線，假 API 只存在於 `tests/synthetic.py`，影像測試用 PIL 畫的合成畫面，氣象署 WRF 用 eccodes 寫出的合成 GRIB2：幾何（θmax 封閉式、光線掠過高度、日落方位、俯角反推時刻）、API 參數與解析、額度控管、跨 3 小時缺值內插、物理分數、機率與事件式指標（列聯表手算對照、經濟價值、Murphy 分解恆等式）、邏輯迴歸、配對 Brier（部分涵蓋的成員）、標註匯入與影像判讀、preflight（模式被拒 400、3 小時一筆的模式、Single Runs 不接受日期範圍）、執行中模式被撤時自動改用可用模式、meteoblue 1 小時與 3 小時回應解析與輪流抓取、對照圖網址、歷史重播的「沒有偷看」檢查與續跑、照片 EXIF 配對、公路局清單解析、快照與 MJPEG 第一幀、拒絕 YouTube 網址、discover → approve → 事件窗內擷取、雲海／起霧／琉璃光規則判讀、學出判讀器並通過一致率關卡、影像保存的稀疏化、一個模擬 10 天的端到端學習迴圈。
 
-雲端版新增：狀態檔上傳與取回（資料庫與原始回應還原、只留兩份、每天一份備份、拒絕解壓到資料夾外）、擷取迴圈的間隔與上傳、上傳檔併入（去重、三格縮圖）、沒有密碼時完全不存影像、加密與解密（含錯誤密碼）、`intake` 的四種指令、WRF 讀檔（有雲量欄位與要推算兩種）、測站與鄉鎮預報解析、背景成員要回測證明才啟用、背景特徵只有在有幫助時才被選用、WRF 只在有新 run 時下載、網頁抽查資料與縮圖（發布的網站裡沒有任何未加密的 JPEG）、每晚學習的時間判斷，以及 API 金鑰不會出現在錯誤訊息、狀態檔與網頁檔案裡。
+雲端版新增：檔名在 Windows 上合法（不用 CON、AUX、NUL 等保留名稱、沒有只差大小寫的檔名）、狀態檔上傳與取回（資料庫與原始回應還原、只留兩份、每天一份備份、拒絕解壓到資料夾外）、擷取迴圈的間隔與上傳、上傳檔併入（去重、三格縮圖）、沒有密碼時完全不存影像、加密與解密（含錯誤密碼）、`intake` 的四種指令、WRF 讀檔（有雲量欄位與要推算兩種）、測站與鄉鎮預報解析、背景成員要回測證明才啟用、背景特徵只有在有幫助時才被選用、WRF 只在有新 run 時下載、網頁抽查資料與縮圖（發布的網站裡沒有任何未加密的 JPEG）、每晚學習的時間判斷，以及 API 金鑰不會出現在錯誤訊息、狀態檔與網頁檔案裡。
 
 ## 資料來源與授權標示
 
