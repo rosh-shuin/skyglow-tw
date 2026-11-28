@@ -145,7 +145,9 @@ def build_sites(spots: list[tuple[Entry, float, float]], attrs: dict | None) -> 
     coordinate and name used by most rows and keeps every row as an entry."""
     groups: dict[str, list[tuple[Entry, float, float]]] = {}
     for e, la, lo in spots:
-        groups.setdefault(site_id(la, lo), []).append((e, round(la, 5), round(lo, 5)))
+        # the id is taken from the coordinate rounded to 4 decimals, as it always was: rounding the raw value instead
+        # moves some ids by one (金龍山 120.90654 -> 120907 instead of 120906) and cuts them off their history
+        groups.setdefault(site_id(round(la, 4), round(lo, 4)), []).append((e, round(la, 5), round(lo, 5)))
     sites = []
     for sid, rows in groups.items():
         entries = [e for e, _, _ in rows]

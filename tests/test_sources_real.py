@@ -35,6 +35,9 @@ def test_spots_sheet_is_read_verbatim():
     assert sorted((e.phenomenon, e.rank, e.name) for e in ding.entries if e.phenomenon == "GLAZE") == \
         [("GLAZE", 3, "頂石棹"), ("GLAZE", 8, "阿里山石棹周邊")]
     assert all(s.elev_m is None and not s.active for s in sites)   # nothing typed in: attributes come from data
+    # ids are those the stored attributes and history use (金龍山 sits on a rounding edge: 120.90654)
+    assert {s.id for s in sites} == set(load("site_attrs_2026-11-28.json")["sites"])
+    assert "s23904_120906" in {s.id for s in sites}
 
 
 def test_recorded_attributes_were_made_for_this_sheet():
