@@ -374,14 +374,14 @@ def test_replay_keeps_budget_for_the_live_forecasts(conn):
 
 
 def test_hourly_workflow_runs_every_hour_without_help():
-    """Six schedule slots an hour, a manual/outside trigger, a guard that skips an hour already done, the keep-alive,
+    """Twelve schedule slots an hour, a manual/outside trigger, a guard that skips an hour already done, the keep-alive,
     the forecast job serialised on the state, and capture jobs allowed to start a missed hour."""
     import yaml
 
     root = Path(__file__).resolve().parents[1]
     wf = yaml.safe_load((root / ".github" / "workflows" / "hourly.yml").read_text(encoding="utf-8"))
     on = wf[True] if True in wf else wf["on"]           # YAML 1.1 reads the key "on" as True
-    assert on["schedule"][0]["cron"] == "4,14,24,34,44,54 * * * *" and "workflow_dispatch" in on
+    assert on["schedule"][0]["cron"] == "2,7,12,17,22,27,32,37,42,47,52,57 * * * *" and "workflow_dispatch" in on
     guard = wf["jobs"]["guard"]
     text = json.dumps(guard)
     assert "skip=true" in text and "actions/workflows/hourly.yml/enable" in text

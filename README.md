@@ -46,10 +46,10 @@
 
 GitHub 的排程是盡力而為，不保證準時，在這個 repo 更是常常不觸發：2026-11-28 第一次上傳（11:19）到 20:58 只觸發一次（晚 41 分鐘）；改成每小時三個時段後，21:51 到隔天 07:12 也只觸發一次（05:38）。所以現在有四層：
 
-1. `hourly.yml` 每小時排六次（第 4、14、24、34、44、54 分）。
+1. `hourly.yml` 每小時排十二次（第 2、7、12…57 分，避開 :00、:15、:30、:45 這些最擁擠的時間）。
 2. 每次先跑 `guard`：這個鐘點已經有一次預報成功（或正在跑）就跳過，多次觸發只多花幾秒。`guard` 也呼叫 GitHub 的「啟用 workflow」API，重設公開 repo 60 天無活動就停用排程的計時。
 3. 擷取鏡頭的 `capture` 工作在日出、日落前後與琉璃光的夜裡會連續跑一小時以上；它在每個整點過 5 分檢查這個鐘點有沒有 hourly，沒有就自己啟動一次（`src/skyglow/kick.py`）。白天沒有事件窗的時段（大約 09–15 時）沒有擷取工作，這一層幫不上。
-4. **外部觸發（要「絕對」每小時，這一層必須設）**。以 [cron-job.org](https://cron-job.org/)（免費，支援自訂 POST、header 與 body）為例：
+4. **外部觸發（目前沒有設；要「絕對」每小時，這一層必須設）**。以 [cron-job.org](https://cron-job.org/)（免費，支援自訂 POST、header 與 body）為例：
    - GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。Repository access 選 **Only select repositories** → `rosh-shuin/skyglow-tw`；Permissions → Repository permissions → **Actions: Read and write**（其他都不用）。到期日依需要設定，到期前要換新。
    - cron-job.org 新增 cronjob：
      - URL：`https://api.github.com/repos/rosh-shuin/skyglow-tw/actions/workflows/hourly.yml/dispatches`
@@ -80,7 +80,7 @@ GitHub 的排程是盡力而為，不保證準時，在這個 repo 更是常常�
 
 | workflow | 觸發 | 做什麼 |
 |---|---|---|
-| `hourly.yml` | 每小時六次、擷取工作補啟動、手動、外部觸發 | guard → 取回狀態 → 地形屬性（需要時）→ 抓模式資料 → 計分 → 標註 → 重播歷史 → 驗證 → 存狀態 → 需要時派發擷取 → 建網頁、部署 |
+| `hourly.yml` | 每小時十二次、擷取工作補啟動、手動、外部觸發 | guard → 取回狀態 → 地形屬性（需要時）→ 抓模式資料 → 計分 → 標註 → 重播歷史 → 驗證 → 存狀態 → 需要時派發擷取 → 建網頁、部署 |
 | `capture.yml` | `hourly` 派發 | 事件窗內依間隔擷取已核准鏡頭的快照特徵，上傳到 Release `skyglow-inbox`；整點過 5 分沒有 hourly 就補啟動 |
 | `discover.yml` | 每天 12:07、手動 | 找每個地點 3 km 內（最遠放寬到 10 km）的公路局鏡頭，每支抓一張判斷有沒有天空，列在判讀與資料頁供核准 |
 | `intake.yml` | 標題以 `[skyglow]` 開頭的 issue（只接受 repo 擁有者） | 抽查結果、鏡頭核准與移除 |
