@@ -75,19 +75,27 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
     extra = {"run": om.run_param(init), "wind_speed_unit": "ms"}
     keys = {pipeline.cell_key(s, x) for x in sites}
     cs = {k: c for k, c in pipeline.cells(s).items() if k in keys}
-    cell_data: dict = {}
     # as in the live fetch, only the cells of high spots get the full vertical profile (two requests, not one)
+    jobs = []
     for kind, prof in (("hc_site_p", True), ("hc_site_f", False)):
         points = [om.Point(k[0], k[1], c["elev"]) for k, c in sorted(cs.items()) if c["profile"] == prof]
         if points:
-            cell_data.update(fetch_archived(ctx, budget, kind, m["single_runs_api"], points,
-                                            pipeline.site_variables(s, None, prof), models, extra, init))
+            jobs.append((kind, points, pipeline.site_variables(s, None, prof)))
+    ppts = pipeline.path_points(lp)
+    need = sum(om.request_weight(len(p), len(v), len(models), 0) for _, p, v in jobs)
+    need += om.request_weight(len(ppts), len(m["path_hourly"]), len(models), 0) if ppts else 0.0
+    left = budget.room()
+    if need > left:  # a day half fetched would be fetched again: start only when the whole day fits
+        raise om.BudgetExceeded(f"replaying {day.isoformat()} needs {need:.0f} weighted calls, {left:.0f} left "
+                                "(the rest is kept for live forecasts)")
+    cell_data: dict = {}
+    for kind, points, variables in jobs:
+        cell_data.update(fetch_archived(ctx, budget, kind, m["single_runs_api"], points, variables, models, extra, init))
     data = {"models": models, "meteoblue": {}, "meteoblue_age": {}, "site": {}, "aq": {}}
     for x in sites:
         k = pipeline.cell_key(s, x)
         if k in cell_data:
             data["site"][x.key] = cell_data[k]
-    ppts = pipeline.path_points(lp)
     if ppts:
         data["path"] = fetch_archived(ctx, budget, "hc_path", m["single_runs_api"], ppts, list(m["path_hourly"]),
                                       models, {**extra, "cell_selection": "nearest"}, init)

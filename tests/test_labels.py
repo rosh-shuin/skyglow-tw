@@ -5,26 +5,26 @@ import pytest
 from skyglow import timeutil
 from skyglow.label import fire_color, reports
 
-SITES = {"bali_ferry", "datun"}
+SITES = {"s25160_121433", "s25177_121521"}
 
 
 def test_parse_fire_and_sea_rows():
-    d = reports.parse_row({"site_id": "bali_ferry", "phenomenon": "fire_ss", "date": "2026-11-18", "grade": "2",
+    d = reports.parse_row({"site_id": "s25160_121433", "phenomenon": "fire_ss", "date": "2026-11-18", "grade": "2",
                            "peak_time": "17:14"}, SITES)
-    assert d["window_id"] == "bali_ferry|FIRE_SS|2026-11-18"
+    assert d["window_id"] == "s25160_121433|FIRE_SS|2026-11-18"
     assert d["occurred"] == 1
     assert timeutil.iso_local(d["peak_ts"]) == "2026-11-18T17:14+08:00"
-    s = reports.parse_row({"site_id": "datun", "phenomenon": "SEA", "date": "2026-11-19", "hour": "6", "grade": "0"},
+    s = reports.parse_row({"site_id": "s25177_121521", "phenomenon": "SEA", "date": "2026-11-19", "hour": "6", "grade": "0"},
                           SITES)
-    assert s["window_id"] == "datun|SEA|2026-11-19T06"
+    assert s["window_id"] == "s25177_121521|SEA|2026-11-19T06"
     assert s["occurred"] == 0
 
 
 @pytest.mark.parametrize("row", [
     {"site_id": "nowhere", "phenomenon": "SEA", "date": "2026-11-19", "hour": "6", "grade": "1"},
-    {"site_id": "datun", "phenomenon": "RAINBOW", "date": "2026-11-19", "grade": "1"},
-    {"site_id": "datun", "phenomenon": "SEA", "date": "2026-11-19", "grade": "1"},
-    {"site_id": "datun", "phenomenon": "FIRE_SS", "date": "2026-11-19", "grade": "5"},
+    {"site_id": "s25177_121521", "phenomenon": "RAINBOW", "date": "2026-11-19", "grade": "1"},
+    {"site_id": "s25177_121521", "phenomenon": "SEA", "date": "2026-11-19", "grade": "1"},
+    {"site_id": "s25177_121521", "phenomenon": "FIRE_SS", "date": "2026-11-19", "grade": "5"},
 ])
 def test_parse_rejects_bad_rows(row):
     with pytest.raises((ValueError, TypeError)):
@@ -35,8 +35,8 @@ def test_import_is_idempotent(conn, tmp_path):
     csv_path = tmp_path / "reports.csv"
     csv_path.write_text(
         "site_id,phenomenon,date,hour,grade,peak_time,positive_only,annotator,note\n"
-        "bali_ferry,FIRE_SS,2026-11-18,,2,17:14,0,me,\n"
-        "datun,SEA,2026-11-19,6,0,,,me,\n"
+        "s25160_121433,FIRE_SS,2026-11-18,,2,17:14,0,me,\n"
+        "s25177_121521,SEA,2026-11-19,6,0,,,me,\n"
         "nowhere,SEA,2026-11-19,6,0,,,me,\n", encoding="utf-8")
     n, errors = reports.import_csv(conn, csv_path, SITES, 100, 1.0)
     assert n == 2 and len(errors) == 1 and "第 4 行" in errors[0]

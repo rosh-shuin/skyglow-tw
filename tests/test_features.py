@@ -43,10 +43,19 @@ def test_canvas_curve():
     assert fire.canvas_curve(1.0, pts) == pytest.approx(0.25)
 
 
-def test_in_view_handles_wrap():
-    assert fire.in_view(10, (300, 60))
-    assert not fire.in_view(200, (300, 60))
-    assert fire.in_view(123, (0, 360))
+def test_terrain_factor_follows_the_horizon_toward_the_sun(settings):
+    g = settings.scoring["fire"]["geom"]
+    assert (g["free_deg"], g["blocked_deg"], g["blocked_factor"]) == (1.0, 6.0, 0.5)
+    assert fire.terrain_factor(0.0, g) == 1.0 and fire.terrain_factor(1.0, g) == 1.0
+    assert fire.terrain_factor(3.5, g) == pytest.approx(0.75)
+    assert fire.terrain_factor(6.0, g) == 0.5 and fire.terrain_factor(20.0, g) == 0.5
+    # horizons computed from the terrain tiles: 八里左岸 has 觀音山 at 195 deg (11.6 deg high), the 林口 plateau toward the
+    # late-November sunset (about 245 deg, 2.6 deg at 240) and open sea to the west; 淡水漁人碼頭 sees the sea at 245 deg
+    bali, tamsui = settings.site("s25160_121433"), settings.site("s25183_121415")
+    assert max(bali.horizon) == pytest.approx(11.64) and bali.horizon_at(195) == pytest.approx(11.64)
+    assert bali.horizon_at(285) < 1.0 < bali.horizon_at(240)
+    assert abs(tamsui.horizon_at(245)) < 0.1
+    assert fire.terrain_factor(tamsui.horizon_at(245), g) == 1.0 > fire.terrain_factor(bali.horizon_at(240), g)
 
 
 def test_transmittance_blocks_only_low_rays():
@@ -88,7 +97,7 @@ def test_sea_scores_deck_below_with_inversion():
 
 
 def test_fire_compute_clear_path(settings):
-    site = settings.site("bali_ferry")
+    site = settings.site("s25160_121433")
     ref = sun.sun_event(site.lat, site.lon, 0, date(2026, 11, 18), "sunset")
     win = Window("w", site, "FIRE_SS", "2026-11-18", ref - 1200, ref + 1800, ref, sun.sun_azimuth(site.lat, site.lon, ref))
     series = make_series(ref, {"cloud_cover_low": 0, "cloud_cover_mid": 50, "cloud_cover_high": 20,

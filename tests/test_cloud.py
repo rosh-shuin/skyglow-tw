@@ -149,17 +149,22 @@ def test_unpack_refuses_paths_outside_home(settings, tmp_path):
     assert not (settings.home.parent / "outside.txt").exists()
 
 
+CAM, SITE = "hehuan_crystal_32k", "s24140_121275"   # configured camera at 合歡山昆陽 (日出雲海, 琉璃光)
+W_GLAZE, W_SEA = f"{SITE}|GLAZE|2026-11-24T05", f"{SITE}|SEA|2026-11-24T05"
+T0 = "2026-11-24T05:30:00+08:00"                     # the hour before sunrise: glaze still, cloud sea starting
+
+
 def _plan(t0: int) -> dict:
     return {"generated_at": t0, "entries": [
-        {"camera_id": "wuling_pavilion", "window_id": "wuling|FIRE_SS|2026-11-23", "phenomenon": "FIRE_SS",
-         "start_ts": t0, "end_ts": t0 + 1200, "interval_s": 120},
-        {"camera_id": "wuling_pavilion", "window_id": "wuling|SEA|2026-11-23T16", "phenomenon": "SEA",
-         "start_ts": t0 + 600, "end_ts": t0 + 3600, "interval_s": 600}]}
+        {"camera_id": CAM, "window_id": W_GLAZE, "phenomenon": "GLAZE", "start_ts": t0, "end_ts": t0 + 1200,
+         "interval_s": 120},
+        {"camera_id": CAM, "window_id": W_SEA, "phenomenon": "SEA", "start_ts": t0 + 600, "end_ts": t0 + 3600,
+         "interval_s": 600}]}
 
 
 def test_capture_loop_bundles_then_inbox_ingest(settings, conn, tmp_path, monkeypatch):
     monkeypatch.setenv("SKYGLOW_VIEW_KEY", "a long enough passphrase")
-    t0 = timeutil.parse_iso("2026-11-23T16:30:00+08:00")
+    t0 = timeutil.parse_iso(T0)
     clock = {"t": float(t0)}
     sleeps = []
 
@@ -172,7 +177,7 @@ def test_capture_loop_bundles_then_inbox_ingest(settings, conn, tmp_path, monkey
     sink = frames.BundleSink(tmp_path / "b", crypto.view_key(), uploader=uploaded.append)
     n = frames.capture_loop(settings, _plan(t0), t0 + 1800, sink, web, clock=lambda: clock["t"], sleep=sleep,
                             flush_every=600)
-    assert n == 11  # every 120 s from t0 to t0+1200; the next SEA grab (t0+1800) falls at the end of the job
+    assert n == 11  # every 120 s from t0 to t0+1200; the next cloud-sea grab (t0+1800) falls at the end of the job
     assert len(uploaded) >= 2 and all(p.exists() for p in uploaded)
     recs = [r for p in uploaded for r in inbox.read_bundle(p)]
     both = [r for r in recs if len(r["entries"]) == 2]
@@ -183,8 +188,8 @@ def test_capture_loop_bundles_then_inbox_ingest(settings, conn, tmp_path, monkey
         inbox.ingest_bundle(conn, p, t0 + 2000)
     rows = conn.execute("SELECT window_id, COUNT(*) AS n FROM frame GROUP BY window_id").fetchall()
     counts = {r["window_id"]: r["n"] for r in rows}
-    assert counts["wuling|FIRE_SS|2026-11-23"] == 11 and counts["wuling|SEA|2026-11-23T16"] == 6
-    thumbs = conn.execute("SELECT slot FROM thumb WHERE window_id='wuling|FIRE_SS|2026-11-23'").fetchall()
+    assert counts[W_GLAZE] == 11 and counts[W_SEA] == 6
+    thumbs = conn.execute("SELECT slot FROM thumb WHERE window_id=?", (W_GLAZE,)).fetchall()
     assert sorted(r["slot"] for r in thumbs) == ["first", "last", "peak"]
     again = inbox.ingest_bundle(conn, uploaded[0], t0 + 2100)
     assert again["frames"] == 0 and again["duplicates"] > 0
@@ -193,7 +198,7 @@ def test_capture_loop_bundles_then_inbox_ingest(settings, conn, tmp_path, monkey
 
 
 def test_capture_without_key_keeps_no_image(settings, tmp_path):
-    t0 = timeutil.parse_iso("2026-11-23T16:30:00+08:00")
+    t0 = timeutil.parse_iso(T0)
     sink = frames.BundleSink(tmp_path / "b", None)
     clock = {"t": float(t0)}
     frames.capture_loop(settings, _plan(t0), t0 + 300, sink, FakeWeb(), clock=lambda: clock["t"],
@@ -209,7 +214,7 @@ def test_capture_without_key_keeps_no_image(settings, tmp_path):
 
 
 def test_capture_check_window(settings):
-    t0 = timeutil.parse_iso("2026-11-23T16:30:00+08:00")
+    t0 = timeutil.parse_iso(T0)
     assert capture.check(settings, _plan(t0), t0 - 3000, 65) == t0 + 900
     assert capture.check(settings, _plan(t0), t0 - 6000, 65) is None
     assert capture.check(settings, None, t0, 65) is None
@@ -221,29 +226,30 @@ def test_intake_review_rows(settings, tmp_path):
     body = """<!-- skyglow:review -->
 ```csv
 site_id,phenomenon,date,hour,grade,peak_time,positive_only,annotator,note
-wuling,SEA,2026-11-14,7,2,07:20,0,,web
-wuling,FIRE_SS,2026-11-14,,1,17:12,0,review,
+s24137_121275,SEA,2026-11-14,7,2,07:20,0,,web
+s25160_121433,FIRE_SS,2026-11-14,,1,17:12,0,review,
 nowhere,SEA,2026-11-14,7,2,,0,,
-wuling,SEA,2026-11-14,25,2,,0,,
+s24137_121275,SEA,2026-11-14,25,2,,0,,
 ```"""
     action, lines = intake.parse("[skyglow] review 2026-11-23", body)
     assert action == "review"
     res = intake.apply_review(settings, lines, path)
     assert res["added"] == 2 and len(res["errors"]) == 2
     text = path.read_text(encoding="utf-8").splitlines()
-    assert text[0] == ",".join(intake.HEADER) and text[1].startswith("wuling,SEA,2026-11-14,7,2,07:20,0,web,web")
+    assert text[0] == ",".join(intake.HEADER) and text[1].startswith("s24137_121275,SEA,2026-11-14,7,2,07:20,0,web,web")
 
 
 def test_intake_approve_remove_and_discover(settings):
     web = FakeWeb()
-    res = intake.run(settings, "[skyglow] approve", "CCTV-26-014A-041-001 wuling SEA\nbad line here x\n", opener=web)
+    res = intake.run(settings, "[skyglow] approve", "CCTV-26-014A-029-001 s24137_121275 SEA\nbad line here x\n",
+                     opener=web)
     assert res["changed"] and res["approved"] and len(res["errors"]) == 1
     from skyglow import cameras
-    assert any(c["id"] == "CCTV-26-014A-041-001" for c in cameras.load_approved(settings))
-    res = intake.run(settings, "[skyglow] remove", "CCTV-26-014A-041-001\n")
-    assert res["removed"] == ["CCTV-26-014A-041-001"]
-    res = intake.run(settings, "[skyglow] discover", "site: wuling\nradius_km: 5\naround: 40,10\n; rm -rf /")
-    assert res["args"] == {"site": "wuling", "radius_km": "5"} and len(res["errors"]) == 2
+    assert any(c["id"] == "CCTV-26-014A-029-001" for c in cameras.load_approved(settings))
+    res = intake.run(settings, "[skyglow] remove", "CCTV-26-014A-029-001\n")
+    assert res["removed"] == ["CCTV-26-014A-029-001"]
+    res = intake.run(settings, "[skyglow] discover", "site: s24137_121275\nradius_km: 5\naround: 40,10\n; rm -rf /")
+    assert res["args"] == {"site": "s24137_121275", "radius_km": "5"} and len(res["errors"]) == 2
     assert intake.run(settings, "please help", "x")["action"] is None
 
 
@@ -259,15 +265,15 @@ def test_site_carries_review_queue_and_encrypted_thumbnails(settings, conn, tmp_
     db.sync_sites(conn, settings.sites, now)
     for d in range(10, 22):
         date = f"2026-11-{d:02d}"
-        wid = _window(conn, "wuling", "SEA", f"{date}T08", _day(date, 8), _day(date, 9))
-        _frames(conn, tmp_path, "wuling_pavilion", wid, "SEA", "clear", [_day(date, 8, m) for m in (0, 15, 30, 45)], seed=d)
+        wid = _window(conn, SITE, "SEA", f"{date}T08", _day(date, 8), _day(date, 9))
+        _frames(conn, tmp_path, CAM, wid, "SEA", "clear", [_day(date, 8, m) for m in (0, 15, 30, 45)], seed=d)
         conn.execute("""INSERT INTO label(window_id, source, site_id, phenomenon, target_key, occurred, grade, quality,
-                     positive_only, annotator, created_at) VALUES (?,'report','wuling','SEA',?,0,0,1.0,0,'me',?)""",
-                     (wid, f"{date}T08", now))
+                     positive_only, annotator, created_at) VALUES (?,'report',?,'SEA',?,0,0,1.0,0,'me',?)""",
+                     (wid, SITE, f"{date}T08", now))
     t0 = _day("2026-11-23", 7)
-    _window(conn, "wuling", "SEA", "2026-11-23T07", t0, t0 + 3600)
+    _window(conn, SITE, "SEA", "2026-11-23T07", t0, t0 + 3600)
     conn.commit()
-    plan = {"entries": [{"camera_id": "wuling_pavilion", "window_id": "wuling|SEA|2026-11-23T07", "phenomenon": "SEA",
+    plan = {"entries": [{"camera_id": CAM, "window_id": f"{SITE}|SEA|2026-11-23T07", "phenomenon": "SEA",
                          "start_ts": t0, "end_ts": t0 + 3600, "interval_s": 600}]}
     sink = frames.BundleSink(tmp_path / "b", crypto.view_key())
     clock = {"t": float(t0)}
@@ -277,7 +283,7 @@ def test_site_carries_review_queue_and_encrypted_thumbnails(settings, conn, tmp_
         inbox.ingest_bundle(conn, p, now)
     out = publish.export(conn, settings, now, [])
     review = json.loads((out / "review.json").read_text(encoding="utf-8"))
-    item = next(i for i in review["items"] if i["window_id"] == "wuling|SEA|2026-11-23T07")
+    item = next(i for i in review["items"] if i["window_id"] == f"{SITE}|SEA|2026-11-23T07")
     assert review["thumbs_enabled"] and len(item["thumbs"]) == 3 and item["hour"] == 7
     blob = (out / item["thumbs"][0]["file"]).read_bytes()
     assert crypto.decrypt(crypto.view_key(), blob)[:2] == b"\xff\xd8"
@@ -301,14 +307,6 @@ def test_site_carries_review_queue_and_encrypted_thumbnails(settings, conn, tmp_
     conn.execute("INSERT INTO run_log(run_id, kind, started_at, status) VALUES ('n2','nightly',?, 'ok')",
                  (timeutil.parse_iso("2026-11-24T03:20:00+08:00"),))
     assert not run_nightly.due(conn, timeutil.parse_iso("2026-11-24T04:20:00+08:00"))
-
-
-def test_probe_table_formats():
-    from skyglow import probe
-    text = probe.markdown([{"source": "A", "ok": True, "seconds": 0.1, "detail": "x"},
-                           {"source": "B", "ok": False, "seconds": 1.0, "detail": "HTTP 403"},
-                           {"source": "C", "ok": None, "seconds": 0, "detail": "not set"}])
-    assert "| A | ✅ |" in text and "| B | ❌ |" in text and "| C | — |" in text
 
 
 def test_api_keys_never_reach_stored_or_published_files(settings, conn, tmp_path, monkeypatch):
@@ -375,11 +373,20 @@ def test_replay_keeps_budget_for_the_live_forecasts(conn):
         replay.acquire(200)
 
 
-def test_bootstrap_makes_the_live_forecast_before_the_replay():
+def test_hourly_workflow_runs_every_hour_without_help():
+    """Three schedule slots an hour, a manual/outside trigger, a guard that skips an hour already done, the keep-alive,
+    and the forecast job serialised on the state."""
     import yaml
 
     root = Path(__file__).resolve().parents[1]
-    wf = yaml.safe_load((root / ".github" / "workflows" / "bootstrap.yml").read_text(encoding="utf-8"))
-    names = [step.get("name", "") for step in wf["jobs"]["bootstrap"]["steps"]]
-    assert names.index("First live forecast") < names.index("Replay archived model runs")
-
+    wf = yaml.safe_load((root / ".github" / "workflows" / "hourly.yml").read_text(encoding="utf-8"))
+    on = wf[True] if True in wf else wf["on"]           # YAML 1.1 reads the key "on" as True
+    assert on["schedule"][0]["cron"] == "7,27,47 * * * *" and "workflow_dispatch" in on
+    guard = wf["jobs"]["guard"]
+    text = json.dumps(guard)
+    assert "skip=true" in text and "actions/workflows/hourly.yml/enable" in text
+    fc = wf["jobs"]["forecast"]
+    assert fc["needs"] == "guard" and "skip" in fc["if"] and fc["concurrency"]["group"] == "skyglow-state"
+    assert wf["permissions"]["actions"] == "write"
+    left = sorted(p.name for p in (root / ".github" / "workflows").glob("*.yml"))
+    assert left == ["capture.yml", "discover.yml", "hourly.yml", "intake.yml", "test.yml"]

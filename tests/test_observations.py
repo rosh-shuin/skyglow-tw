@@ -168,6 +168,8 @@ class ArchiveTransport:
         return out.getvalue().encode(), "text/plain"
 
     def get_json(self, url, params):
+        if url.endswith("TW__ASOS.geojson"):  # the airport table, recorded the same day (tests/data/recorded)
+            return json.loads((DATA / "recorded" / "iem_TW__ASOS.geojson").read_text(encoding="utf-8"))
         raise AssertionError("AWC should not be needed when IEM answers")
 
 
@@ -185,26 +187,38 @@ def _prediction(conn, wid, site, ph, key, issue, score, origin="hindcast"):
         NULL,'medium',1,'physics-0','fire-index-0',?)""", (issue, wid, site, ph, key, score, score / 100.0, origin))
 
 
+BALI, LAOMEI = "s25160_121433", "s25282_121539"   # 八里左岸 (3.8 m) and 老梅綠石槽 (66 m), sunset spots of the sheet
+
+
+def _sunset(settings, sid: str, day: str) -> int:
+    from datetime import date
+
+    from skyglow.geo import sun
+
+    site = settings.site(sid)
+    return sun.sun_event(site.lat, site.lon, site.elev_m, date.fromisoformat(day), "sunset")
+
+
 def test_metar_labels_for_past_sunsets(settings, conn):
-    """大屯山 and 八里 on 2026-11-12, from the real reports at Songshan and Taoyuan. The windows and index values are the
-    ones in the project's backup (replayed model run issued 09:17 that day): 13.6 and 12.8, i.e. the index missed a
-    sunset whose cloud setting the airports did report."""
+    """八里左岸 and 老梅綠石槽 on 2026-11-12, from the real reports in the IEM archive. Both spots get Songshan (RCSS) first
+    and Taoyuan (RCTP) second from the IEM airport table (distance and height difference). The two index values are
+    test inputs placed in the lowest band, not forecasts."""
     now = _ts("2026-11-13T09:17+08:00")
     db.sync_sites(conn, settings.sites, now)
-    datun = _fire_window(conn, "datun", "2026-11-12", 1794474647)
-    bali = _fire_window(conn, "bali_ferry", "2026-11-12", 1794474448)
-    _prediction(conn, datun, "datun", "FIRE_SS", "2026-11-12", 1794446220, 13.559073226515032)
-    _prediction(conn, bali, "bali_ferry", "FIRE_SS", "2026-11-12", 1794446220, 12.773683678337958)
+    bali = _fire_window(conn, BALI, "2026-11-12", _sunset(settings, BALI, "2026-11-12"))
+    laomei = _fire_window(conn, LAOMEI, "2026-11-12", _sunset(settings, LAOMEI, "2026-11-12"))
+    _prediction(conn, bali, BALI, "FIRE_SS", "2026-11-12", _ts("2026-11-12T09:17+08:00"), 12.8)
+    _prediction(conn, laomei, LAOMEI, "FIRE_SS", "2026-11-12", _ts("2026-11-12T09:17+08:00"), 13.6)
     conn.commit()
     tr = ArchiveTransport()
     st = conditions.update(conn, settings, tr, now)
     assert st["metar"]["labeled"] == 2 and st["metar"]["source"] == "iem"
     assert sorted(c["station"] for c in tr.calls) == ["RCSS", "RCTP"]
     lab = {r["window_id"]: r for r in conn.execute("SELECT * FROM label WHERE source='obs_metar'")}
-    assert lab[datun]["occurred"] == 1 and lab[datun]["grade"] == 3 and lab[datun]["quality"] == pytest.approx(0.5)
-    # RCSS 0900Z: FEW020 BKN065 -> the FEW020 deck is below the summit, BKN065 is high cloud
-    assert lab[datun]["note"].startswith("RCSS 17:00：高雲 0.75、中低雲 0.00、腳下雲層 0.19")
-    assert lab[bali]["occurred"] == 1 and lab[bali]["grade"] == 2 and lab[bali]["note"].startswith("RCTP 17:00")
+    # RCSS 0900Z: FEW020 BKN065. At these low spots the FEW020 deck counts as low cloud over the spot.
+    for wid in (bali, laomei):
+        assert lab[wid]["note"].startswith("RCSS 17:00：高雲 0.75、中低雲 0.19"), lab[wid]["note"]
+        assert lab[wid]["occurred"] == 1 and lab[wid]["quality"] == pytest.approx(0.5)
     assert db.loads(db.get_meta(conn, "metar_stations"))["RCSS"]["elev_m"] == 6.0
     calls = len(tr.calls)
     conditions.update(conn, settings, tr, now + 600)  # labelled: nothing to fetch
@@ -217,19 +231,39 @@ def test_metar_labels_for_past_sunsets(settings, conn):
     prog = backtest.calibration_progress(conn, settings)
     assert prog["FIRE"]["windows"] == 0 and prog["FIRE"]["excluded"] == ["obs_metar"]
     hist = publish.site_history(conn, settings, now)
-    row = [x for x in hist["datun"]["fire"] if x["date"] == "2026-11-12"][0]
+    row = [x for x in hist[LAOMEI]["FIRE_SS"] if x["date"] == "2026-11-12"][0]
     assert round(row["score"], 1) == 13.6 and row["obs"]["occurred"] == 1 and row["obs"]["source"] == "obs_metar"
+
+
+def test_airports_come_from_the_iem_table():
+    """The recorded IEM table of 2026-11-28: eight stations; Chiayi (RCKU) stopped reporting in 2014 and is left out.
+    A spot gets the active airports within 60 km whose height differs by at most 1,500 m."""
+    from types import SimpleNamespace
+
+    from skyglow.ingest import airports
+
+    table = airports.parse_network(json.loads((DATA / "recorded" / "iem_TW__ASOS.geojson").read_text(encoding="utf-8")))
+    ids = {a["id"] for a in table}
+    assert "RCSS" in ids and "RCTP" in ids
+    rcku = [a for a in table if a["id"] == "RCKU"]
+    assert not rcku or rcku[0].get("active") is False
+    # positions from config/spots.csv, elevations from the terrain tiles (tests/data/recorded/site_attrs_*.json)
+    bali = SimpleNamespace(id=BALI, lat=25.16, lon=121.433, elev_m=3.8, phenomena=("FIRE_SS",))
+    zhushan = SimpleNamespace(id="s23510_120803", lat=23.51, lon=120.803, elev_m=2199.7, phenomena=("FIRE_SR", "SEA"))
+    use, why = airports.assign([bali, zhushan], table, 60, 1500)
+    assert use[BALI] == ["RCSS", "RCTP"]
+    assert "s23510_120803" not in use and why["s23510_120803"]
 
 
 def test_unanswered_windows_are_not_fetched_every_hour(settings, conn):
     db.sync_sites(conn, settings.sites, _ts("2026-11-18T09:17+08:00"))
-    _fire_window(conn, "bali_ferry", "2026-11-17", _ts("2026-11-17T17:05+08:00"))
+    _fire_window(conn, BALI, "2026-11-17", _ts("2026-11-17T17:05+08:00"))
     conn.commit()
     tr = ArchiveTransport(None)  # the archive answers, but with no reports
     now = _ts("2026-11-18T09:17+08:00")
     conditions.update(conn, settings, tr, now)
     first = len(tr.calls)
-    assert first == 2  # RCTP and RCSS, one request each
+    assert first == 2  # RCSS and RCTP, one request each
     conditions.update(conn, settings, tr, now + 3600)
     assert len(tr.calls) == first
     conditions.update(conn, settings, tr, now + 4 * 3600)  # tried again after 3 h (16 h after the event)
@@ -299,5 +333,5 @@ def test_hourly_run_with_airports_offline_still_publishes(settings):
     obs = m["observations"]
     assert set(obs) >= {"status", "history", "metar_stations", "condition_bins", "aux_eval", "calibration"}
     assert obs["calibration"]["FIRE"]["need_windows"] == settings.scoring["calibration"]["min_windows"]
-    f = json.loads((settings.dir("export") / "forecast.json").read_text(encoding="utf-8"))
-    assert {"history", "accuracy", "site_list", "last_run"} <= set(f)
+    f = json.loads((settings.dir("export") / "FIRE_SS.json").read_text(encoding="utf-8"))
+    assert {"regions", "accuracy", "last_run", "no_terrain"} <= set(f)

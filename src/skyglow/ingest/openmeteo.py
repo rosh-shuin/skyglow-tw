@@ -171,6 +171,13 @@ class Budget:
     def commit(self, weight: float) -> None:
         self.pending = max(0.0, self.pending - weight)
 
+    def room(self) -> float:
+        """What may still be spent now, by the daily and the hourly count."""
+        now = timeutil.now_ts()
+        day = self.per_day - self.used_since(now - 86400, self.day_kinds) - self.pending
+        hour = self.per_hour - self.used_since(now - 3600) - self.pending
+        return max(0.0, min(day, hour))
+
 
 def fetch(transport, budget: Budget, url: str, points: list[Point], variables: list[str], models: list[str],
           days: int, max_points: int, extra: dict | None = None,

@@ -66,4 +66,6 @@ def parse(payload) -> tuple[Series, dict]:
 def page_url(site, view: str = "week") -> str:
     lat = f"{abs(site.lat):.3f}{'N' if site.lat >= 0 else 'S'}"
     lon = f"{abs(site.lon):.3f}{'E' if site.lon >= 0 else 'W'}"
+    if site.elev_m is None:  # no terrain data for the spot yet: the page without an altitude
+        return f"https://www.meteoblue.com/en/weather/{view}/{lat}{lon}"
     return f"https://www.meteoblue.com/en/weather/{view}/{lat}{lon}{int(round(site.elev_m))}_Asia%2FTaipei"

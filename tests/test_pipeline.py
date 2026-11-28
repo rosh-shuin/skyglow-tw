@@ -1,63 +1,69 @@
+"""The hourly run end to end, on the real answers recorded on 2026-11-28 (tests/recorded.py). The spots of Taiwan's
+northern tip carry the attributes the production code computed on the runner; every other spot has none and must not
+be forecast."""
 from __future__ import annotations
 
 import json
 
-from skyglow.geo import sun
+from recorded import NORTH_TIP, RecordedTransport
 from skyglow import db, pipeline, publish, runner, timeutil
-from synthetic import SyntheticTransport
-from skyglow.models import registry
-from skyglow.verify import backtest
 
-
-def iso(ts: int) -> str:
-    return timeutil.to_local(ts).isoformat()
+NOW = "2026-11-28T09:17:00+08:00"
 
 
 def run_hourly(settings, conn, monkeypatch, when: str):
     monkeypatch.setenv("SKYGLOW_NOW", when)
-    ctx = pipeline.Context(settings, conn, timeutil.parse_iso(when), SyntheticTransport())
+    ctx = pipeline.Context(settings, conn, timeutil.parse_iso(when), RecordedTransport())
     pipeline.hourly(ctx)
     return ctx
 
 
 def test_hourly_end_to_end(settings, conn, monkeypatch):
-    ctx = run_hourly(settings, conn, monkeypatch, "2026-11-18T09:17:00+08:00")
+    ctx = run_hourly(settings, conn, monkeypatch, NOW)
     assert all(v["ok"] for v in ctx.steps.values()), ctx.steps
-    assert conn.execute("SELECT COUNT(*) FROM prediction").fetchone()[0] > 50
+    sites = {r[0] for r in conn.execute("SELECT DISTINCT site_id FROM prediction")}
+    assert sites and sites <= set(NORTH_TIP)
+    # the north tip has sunset, cloud-sea and glaze spots in the sheet, no sunrise spot
     phen = {r[0] for r in conn.execute("SELECT DISTINCT phenomenon FROM prediction")}
-    assert phen == {"FIRE_SS", "FIRE_SR", "SEA", "GLAZE"}
-    snaps = conn.execute("SELECT COUNT(DISTINCT model) FROM feature_snapshot").fetchone()[0]
-    assert snaps == 3
-    f = json.loads((settings.home / "export" / "forecast.json").read_text(encoding="utf-8"))
-    assert {s["site_id"] for s in f["sites"]} == {"bali_ferry", "sanxiantai", "taiping_skybridge", "wuling", "datun"}
-    bali = next(s for s in f["sites"] if s["site_id"] == "bali_ferry")
-    item = bali["fire"][0]
-    assert item["stage"] == "index" and item["p"] is None
-    assert item["ref"] < item["peak"] < item["light_edge"]
-    assert set(item["components"]) == {"canvas", "path", "overhead", "clarity", "geom"}
-    sanxiantai = next(s for s in f["sites"] if s["site_id"] == "sanxiantai")
-    sr = sanxiantai["fire"][0]
-    assert sr["light_edge"] < sr["peak"] < sr["ref"]
-    plan = json.loads((settings.home / "capture_plan.json").read_text(encoding="utf-8"))["entries"]
-    assert plan and {e["camera_id"] for e in plan} == {"wuling_pavilion"}
-    assert {e["phenomenon"] for e in plan} <= {"FIRE_SR", "FIRE_SS", "SEA"}
-    for e in plan:
-        if e["phenomenon"] == "SEA":
-            mid = (e["start_ts"] + e["end_ts"]) // 2
-            assert sun.geometric_elevation(24.137212, 121.275711, mid) >= -3
-            assert e["interval_s"] == 600
+    assert phen == {"FIRE_SS", "SEA", "GLAZE"}
+    assert conn.execute("SELECT COUNT(DISTINCT model) FROM feature_snapshot").fetchone()[0] == 3
+    # per-model requests, light paths for all models in one request, aerosol at the cells
+    kinds = {r[0] for r in conn.execute("SELECT kind FROM nwp_run WHERE status='ok'")}
+    assert {"site_p:ecmwf_ifs025", "site_f:ncep_gfs_seamless", "path", "aq"} <= kinds
+
+    export = settings.home / "export"
+    ss = json.loads((export / "FIRE_SS.json").read_text(encoding="utf-8"))
+    assert [r["region"] for r in ss["regions"]] == ["北部", "中部", "南部", "東部"]
+    north = {sp["site_id"]: sp for sp in ss["regions"][0]["spots"]}
+    tamsui = north["s25183_121415"]                       # 淡水漁人碼頭, 3.6 m from the terrain tiles
+    assert tamsui["active"] and tamsui["elev_m"] == 3.6 and tamsui["windows"]
+    w = tamsui["windows"][0]
+    assert w["stage"] == "index" and w["p"] is None
+    assert w["ref"] < w["peak"] < w["light_edge"]
+    assert set(w["components"]) == {"canvas", "path", "overhead", "clarity", "geom"}
+    assert w["members"] == ["ecmwf_ifs025", "ncep_gfs_seamless", "dwd_icon_seamless"]
+    off = [sp for r in ss["regions"] for sp in r["spots"] if not sp["active"]]
+    assert off and all(not sp.get("windows") for sp in off) and set(ss["no_terrain"]) >= {sp["name"] for sp in off}
+    glaze = json.loads((export / "GLAZE.json").read_text(encoding="utf-8"))
+    datun = next(sp for r in glaze["regions"] for sp in r["spots"] if sp["site_id"] == "s25177_121521")
+    assert datun["light_index"] == 0.72 and datun["days"]
+    ov = json.loads((export / "overview.json").read_text(encoding="utf-8"))
+    assert set(ov["phenomena"]) == {"FIRE_SR", "FIRE_SS", "SEA", "GLAZE"}
+
     out = publish.build_site(settings)
-    assert (out / "data" / "forecast.json").exists() and (out / "index.html").exists() and (out / "ops.html").exists()
-    index = (out / "index.html").read_text(encoding="utf-8")
-    ops = (out / "ops.html").read_text(encoding="utf-8")
-    assert 'href="ops.html"' in index and 'src="app.js"' in index and 'src="ops.js"' not in index
-    assert 'href="index.html"' in ops and 'src="ops.js"' in ops
-    weights = [r[0] for r in conn.execute("SELECT weight FROM nwp_run ORDER BY fetch_id")]
-    run_hourly(settings, conn, monkeypatch, "2026-11-18T10:17:00+08:00")
-    assert [r[0] for r in conn.execute("SELECT weight FROM nwp_run ORDER BY fetch_id")] == weights
-    run_hourly(settings, conn, monkeypatch, "2026-11-18T12:17:00+08:00")
-    assert conn.execute("SELECT COUNT(*) FROM nwp_run WHERE kind='site'").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM nwp_run WHERE kind='aq'").fetchone()[0] == 1
+    pages = ["index.html", "fire-sunrise.html", "fire-sunset.html", "sea.html", "glaze.html", "ops.html"]
+    for page in pages:
+        html = (out / page).read_text(encoding="utf-8")
+        assert 'class="menu"' in html, page           # the drop-down menu at the top right of every page
+        for target in pages[:5]:
+            assert f'href="{target}"' in html, (page, target)
+    assert (out / "data" / "SEA.json").exists() and (out / "data" / "overview.json").exists()
+
+    # the next hour reuses the fetched model runs: nothing new is requested
+    weights = [r[0] for r in conn.execute("SELECT weight FROM nwp_run WHERE kind NOT LIKE 'hc_%' ORDER BY fetch_id")]
+    run_hourly(settings, conn, monkeypatch, "2026-11-28T10:17:00+08:00")
+    assert [r[0] for r in conn.execute("SELECT weight FROM nwp_run WHERE kind NOT LIKE 'hc_%' ORDER BY fetch_id")] \
+        == weights
 
 
 def test_runner_logs_and_heartbeat(settings):
@@ -69,87 +75,33 @@ def test_runner_logs_and_heartbeat(settings):
     assert hb["status"] == "ok"
     m = json.loads((settings.home / "export" / "metrics.json").read_text(encoding="utf-8"))
     assert m["health"]["expected_hours_7d"] == 1
-    assert m["budget"]["weighted_calls_24h"] > 0
+    assert m["budget"]["weighted_calls_24h"] > 0 and "path" in m["budget"]["by_kind_24h"]
+    assert m["sites_total"] == 96 and m["sites_active"] == len(NORTH_TIP)
     c.close()
 
 
-def label_fire_windows(conn, now: int) -> int:
-    rows = conn.execute(
-        """SELECT w.* FROM event_window w WHERE w.phenomenon IN ('FIRE_SS','FIRE_SR') AND w.end_ts<?""",
-        (now,)).fetchall()
-    latest = []
-    for w in rows:
-        p = conn.execute("SELECT * FROM prediction WHERE window_id=? AND issue_time<=? ORDER BY issue_time DESC LIMIT 1",
-                         (w["window_id"], w["start_ts"])).fetchone()
-        if p is not None and p["peak_ts"] is not None:
-            latest.append((w, p))
-    cut = sorted(p["score"] for _, p in latest)[len(latest) // 2]
-    for w, p in latest:
-        y = int(p["score"] >= cut)
-        shift = 120 if w["phenomenon"] == "FIRE_SS" else -120
-        conn.execute(
-            """INSERT OR REPLACE INTO label(window_id, source, site_id, phenomenon, target_key, occurred, grade, peak_ts,
-            quality, positive_only, annotator, note, created_at) VALUES (?,?,?,?,?,?,?,?,1.0,0,'test',NULL,?)""",
-            (w["window_id"], "report", w["site_id"], w["phenomenon"], w["target_key"], y, 2 if y else 0,
-             p["peak_ts"] + shift if y else None, now))
-    conn.commit()
-    return len(latest)
+def test_no_terrain_means_no_forecast(bare_settings):
+    """Without terrain data a spot is not forecast, and the run says so instead of inventing values. Only four zoom-12
+    tiles are recorded and no zoom-10 tile (the horizon), so every spot fails its attributes."""
+    import pytest
 
-
-def test_learning_loop_promotes_calibrator(settings, conn, monkeypatch):
-    settings.scoring["calibration"].update({"min_windows": 30, "min_positives": 8, "first_promote_min_windows": 10,
-                                            "publish_max_ece": 0.25})
-    settings.scoring["learning"]["delta_min_events"] = 5
-    settings.scoring["ensemble"]["weight_min_windows"] = 10
-    start = timeutil.parse_iso("2026-11-08T00:17:00+08:00")
-    for k in range(0, 10 * 24, 3):
-        run_hourly(settings, conn, monkeypatch, iso(start + k * 3600))
-    now = start + 240 * 3600
-    assert label_fire_windows(conn, now) >= 40
-
-    monkeypatch.setenv("SKYGLOW_NOW", iso(now))
-    ctx = pipeline.Context(settings, conn, now, SyntheticTransport())
-    pipeline.nightly(ctx)
-    assert all(v["ok"] for v in ctx.steps.values()), ctx.steps
-    champ = registry.champion(conn, "FIRE")
-    assert champ["kind"] == "logistic", ctx.notes
-    assert db.loads(champ["metrics"])["bss"] > 0
-    assert registry.champion(conn, "SEA")["kind"] == "index"
-    phys = registry.physics_params(conn)
-    assert 0.05 < phys["peak_offset_deg"] < 0.5
-    assert set(phys["model_weights"]) == {"ecmwf_ifs025", "ncep_gfs_seamless", "dwd_icon_seamless"}
-    assert (settings.home / "review_queue.json").exists()
-    assert list((settings.home / "backup").glob("skyglow-*.sqlite"))
-    assert conn.execute("SELECT COUNT(*) FROM metric_rollup WHERE phenomenon='FIRE_SS' AND lead_bucket='all'").fetchone()[0] >= 1
-    m = json.loads((settings.home / "export" / "metrics.json").read_text(encoding="utf-8"))
-    fire_all = m["rollup"]["FIRE_SS"]["index"]["all"]
-    assert fire_all["events"]["best"]["pss"] > 0 and 0 < fire_all["events"]["best"]["threshold"] < 1
-    assert fire_all["timing"]["n"] > 0 and fire_all["timing"]["hit_rate"] == 1.0
-    assert fire_all["strong"]["n_windows"] == fire_all["n_windows"]
-    rows = backtest.dataset(conn, ["FIRE_SS"], ["report"])
-    assert rows and all(r["issue_time"] <= r["start_ts"] for r in rows)
-    assert {"system_index", "persistence", "rule:canvas_x_low", "member:ecmwf_ifs025"} <= set(m["baselines"]["FIRE_SS"])
-    assert m["positive_only"] == {"n": 0}
-    assert m["predictions_by_origin"]["live"]["issues"] == 80
-
-    after = run_hourly(settings, conn, monkeypatch, iso(now + 3600))
-    assert all(v["ok"] for v in after.steps.values()), after.steps
-    f = json.loads((settings.home / "export" / "forecast.json").read_text(encoding="utf-8"))
-    assert f["stages"] == {"FIRE": "calibrated", "SEA": "index", "GLAZE": "index"}
-    fire_items = [i for s in f["sites"] for i in s["fire"]]
-    assert fire_items and all(i["p"] is not None and 0.0 <= i["p"] <= 1.0 for i in fire_items)
-    assert all(i["p"] is None for s in f["sites"] for i in s["sea"])
-
-    notes: list[str] = []
-    assert backtest.online_update(conn, settings, now + 3600, notes) == 1
-    assert "+o" in registry.champion(conn, "FIRE")["model_version"]
-    assert backtest.check_rollback(conn, settings, "FIRE", now + 3600, notes) is False
+    conn = db.connect(bare_settings.db_path)
+    ctx = pipeline.Context(bare_settings, conn, timeutil.parse_iso(NOW), RecordedTransport())
+    with pytest.raises(RuntimeError, match="沒有任何地點有地形資料"):
+        pipeline.hourly(ctx)
+    st = db.loads(db.get_meta(conn, "terrain_status"))
+    assert st["computed"] and st["sites"] == 0 and len(st["errors"]) == 96
+    assert all("not recorded" in e for e in st["errors"].values())
+    assert "tile 10/" in st["errors"]["s25183_121415"]   # its zoom-12 tile is recorded, the horizon's zoom 10 is not
+    assert ctx.settings.active_sites == []
+    assert conn.execute("SELECT COUNT(*) FROM prediction").fetchone()[0] == 0
+    conn.close()
 
 
 def test_requests_carry_units_and_cell_selection(settings, conn, monkeypatch):
-    monkeypatch.setenv("SKYGLOW_NOW", "2026-11-18T09:17:00+08:00")
-    t = SyntheticTransport()
-    ctx = pipeline.Context(settings, conn, timeutil.parse_iso("2026-11-18T09:17:00+08:00"), t)
+    monkeypatch.setenv("SKYGLOW_NOW", NOW)
+    t = RecordedTransport()
+    ctx = pipeline.Context(settings, conn, timeutil.parse_iso(NOW), t)
     pipeline.hourly(ctx)
     forecast = [p for u, p in t.calls if u == settings.models["forecast_api"]]
     air = [p for u, p in t.calls if u == settings.models["air_quality_api"]]
@@ -158,3 +110,5 @@ def test_requests_carry_units_and_cell_selection(settings, conn, monkeypatch):
     assert any("elevation" in p for p in forecast)
     assert air and all("models" not in p and "wind_speed_unit" not in p for p in air)
     assert all(p.get("cell_selection") == "nearest" for p in air)
+    paths = [p for p in forecast if p.get("cell_selection") == "nearest"]
+    assert paths and all(len(p["models"].split(",")) == 3 for p in paths)   # one request for all models

@@ -140,12 +140,16 @@ def file_hash(path: Path) -> str:
 
 
 def build_sites(spots: list[tuple[Entry, float, float]], attrs: dict | None) -> list[Site]:
-    groups: dict[tuple[float, float], list[Entry]] = {}
+    """One site per id: rows whose coordinates round to the same 0.001 deg (about 100 m) are one place. The sheet has
+    one such pair, 頂石棹 (23.47826, 120.70133) and 阿里山石棹周邊 (23.478, 120.701), 40 m apart; the site takes the
+    coordinate and name used by most rows and keeps every row as an entry."""
+    groups: dict[str, list[tuple[Entry, float, float]]] = {}
     for e, la, lo in spots:
-        groups.setdefault((round(la, 4), round(lo, 4)), []).append(e)
+        groups.setdefault(site_id(la, lo), []).append((e, round(la, 5), round(lo, 5)))
     sites = []
-    for (la, lo), entries in groups.items():
-        sid = site_id(la, lo)
+    for sid, rows in groups.items():
+        entries = [e for e, _, _ in rows]
+        (la, lo), _ = Counter((a, b) for _, a, b in rows).most_common(1)[0]
         names = Counter(e.name for e in entries)
         top = max(names.values())
         name = max((n for n, c in names.items() if c == top), key=lambda n: (len(n), n))
