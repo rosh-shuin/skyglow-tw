@@ -374,19 +374,111 @@ def test_replay_keeps_budget_for_the_live_forecasts(conn):
 
 
 def test_hourly_workflow_runs_every_hour_without_help():
-    """Three schedule slots an hour, a manual/outside trigger, a guard that skips an hour already done, the keep-alive,
-    and the forecast job serialised on the state."""
+    """Six schedule slots an hour, a manual/outside trigger, a guard that skips an hour already done, the keep-alive,
+    the forecast job serialised on the state, and capture jobs allowed to start a missed hour."""
     import yaml
 
     root = Path(__file__).resolve().parents[1]
     wf = yaml.safe_load((root / ".github" / "workflows" / "hourly.yml").read_text(encoding="utf-8"))
     on = wf[True] if True in wf else wf["on"]           # YAML 1.1 reads the key "on" as True
-    assert on["schedule"][0]["cron"] == "7,27,47 * * * *" and "workflow_dispatch" in on
+    assert on["schedule"][0]["cron"] == "4,14,24,34,44,54 * * * *" and "workflow_dispatch" in on
     guard = wf["jobs"]["guard"]
     text = json.dumps(guard)
     assert "skip=true" in text and "actions/workflows/hourly.yml/enable" in text
     fc = wf["jobs"]["forecast"]
     assert fc["needs"] == "guard" and "skip" in fc["if"] and fc["concurrency"]["group"] == "skyglow-state"
     assert wf["permissions"]["actions"] == "write"
+    cap = yaml.safe_load((root / ".github" / "workflows" / "capture.yml").read_text(encoding="utf-8"))
+    assert cap["permissions"]["actions"] == "write"
     left = sorted(p.name for p in (root / ".github" / "workflows").glob("*.yml"))
     assert left == ["capture.yml", "discover.yml", "hourly.yml", "intake.yml", "test.yml"]
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status, self._body = status, body
+
+    def read(self):
+        return json.dumps(self._body).encode() if self._body is not None else b""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_capture_job_starts_an_hourly_run_when_an_hour_has_none():
+    from skyglow import kick
+
+    calls = []
+    runs = {"workflow_runs": []}
+
+    def opener(req, timeout):
+        calls.append((req.get_method(), req.full_url))
+        if req.get_method() == "GET":
+            return _Resp(200, runs)
+        return _Resp(204, None)
+
+    t0 = timeutil.parse_iso("2026-11-29T05:41:00+08:00")
+    k = kick.HourlyKick("rosh-shuin/skyglow-tw", "tok", clock=lambda: t0, opener=opener, log=lambda m: None)
+    assert k.next_at == timeutil.parse_iso("2026-11-29T06:05:00+08:00")   # the hour that started the job is covered
+    k(t0 + 600)
+    assert calls == []
+    k(k.next_at)                                       # 06:05, no run since 06:00 -> start one
+    assert [m for m, _ in calls] == ["GET", "POST"] and "created=%3E%3D2026-11-28T22:00:00Z" in calls[0][1]
+    assert calls[1][1].endswith("/actions/workflows/hourly.yml/dispatches") and len(k.started) == 1
+    calls.clear()
+    runs["workflow_runs"] = [{"status": "completed", "conclusion": "success"}]
+    k(k.next_at)                                       # 07:05, the schedule fired this time -> nothing to do
+    assert [m for m, _ in calls] == ["GET"]
+
+    def broken(req, timeout):
+        raise OSError("network down")
+    k2 = kick.HourlyKick("r/x", "tok", clock=lambda: t0, opener=broken, log=lambda m: None)
+    k2(k2.next_at)                                     # a failed check never stops the capture
+    assert k2.next_at > t0 + 3600
+
+
+def test_capture_loop_wakes_for_the_hourly_check(settings):
+    from skyglow.ingest import frames
+
+    t0 = timeutil.parse_iso("2026-11-24T05:50:00+08:00")
+    t = {"now": t0}
+    seen = []
+
+    class Tick:
+        next_at = t0 + 15 * 60                        # 06:05
+
+        def __call__(self, now):
+            seen.append(now)
+            if now >= self.next_at:
+                self.next_at += 3600
+
+    class Sink:
+        lines = 0
+        key = None
+
+        def __init__(self):
+            self.when = {}
+
+        def last(self):
+            return self.when
+
+        def saved(self, cam, entries, now, data):
+            self.when[cam["id"]] = now
+
+        failed = saved
+
+        def flush(self):
+            pass
+
+    # a grab every 20 minutes (05:50, 06:10): the loop must still wake at 06:05 for the hourly check
+    plan = {"entries": [{"camera_id": "hehuan_crystal_32k", "window_id": "w", "phenomenon": "SEA",
+                         "start_ts": t0, "end_ts": t0 + 1800, "interval_s": 1200}]}
+
+    def sleep(sec):
+        t["now"] += sec
+    frames.capture_loop(settings, plan, t0 + 1800, Sink(), opener=lambda u, timeout: None,
+                        clock=lambda: t["now"], sleep=sleep, tick=Tick())
+    assert t0 + 15 * 60 in seen and t0 + 20 * 60 in seen

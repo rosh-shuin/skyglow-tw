@@ -16,6 +16,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write   # skyglow.kick: start the hourly workflow when an hour went by without one
 
 defaults:
   run:

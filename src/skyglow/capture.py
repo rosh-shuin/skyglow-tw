@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from . import cameras as cammod
-from . import crypto, db, settings as settings_mod, state, timeutil
+from . import crypto, db, kick, settings as settings_mod, state, timeutil
 from .ingest import frames
 
 
@@ -55,8 +55,11 @@ def main(argv: list[str] | None = None) -> int:
         gh = state.client()
         uploader = (lambda p: state.main(["put", str(p), "--inbox"])) if gh is not None else None
         sink = frames.BundleSink(Path(args.out), crypto.view_key(), uploader)
-        n = frames.capture_loop(s, plan, args.until, sink)
+        kicker = kick.HourlyKick.from_env() if os.environ.get("GITHUB_ACTIONS") == "true" else None
+        n = frames.capture_loop(s, plan, args.until, sink, tick=kicker)
         print(f"captured {n} frame(s) in {sink.lines} line(s); thumbnails {'encrypted' if sink.key else 'off'}")
+        if kicker is not None and kicker.started:
+            print(f"started the hourly workflow at {', '.join(kicker.started)} (no run in that hour)")
         return 0
     conn = db.connect(s.db_path)
     try:

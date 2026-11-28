@@ -1,14 +1,16 @@
 name: hourly
 
-# Hourly forecast. GitHub's schedule is best effort: in this repository it did not fire once between the first upload
-# (2026-11-28 11:19) and 20:58 Taipei time, and that run came 41 minutes late. So the schedule has three slots an
-# hour, an outside scheduler can call workflow_dispatch as well (README, 「每小時自動執行」), and the guard job skips the
-# run when this clock hour already has a successful or running forecast. Duplicate triggers cost a few seconds.
+# Hourly forecast. GitHub's schedule is best effort: in this repository it fired once between the first upload
+# (2026-11-28 11:19) and 20:58 Taipei time (41 minutes late), and once between 21:51 and 07:12 the next morning, with
+# three slots an hour. So: six slots an hour; capture jobs, which run around sunrise, sunset and through glaze
+# nights, start this workflow at five past any hour that has no run (skyglow.kick); an outside scheduler can call
+# workflow_dispatch as well (README, 「每小時自動執行」). The guard job skips the run when this clock hour already has
+# a successful or running forecast, so duplicate triggers cost a few seconds. Times are minutes past the hour, the
+# same in UTC and Taipei time.
 
 on:
   schedule:
-    - cron: "7,27,47 * * * *"
-      timezone: "Asia/Taipei"
+    - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch:
     inputs:
       force:

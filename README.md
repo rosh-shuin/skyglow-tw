@@ -44,20 +44,21 @@
 
 ## 每小時自動執行
 
-GitHub 的排程是盡力而為，不保證準時：這個 repo 在 2026-11-28 第一次上傳（11:19）到 20:58 之間，排程一次都沒有觸發，20:58 那次也晚了 41 分鐘。所以：
+GitHub 的排程是盡力而為，不保證準時，在這個 repo 更是常常不觸發：2026-11-28 第一次上傳（11:19）到 20:58 只觸發一次（晚 41 分鐘）；改成每小時三個時段後，21:51 到隔天 07:12 也只觸發一次（05:38）。所以現在有四層：
 
-1. `hourly.yml` 每小時排三次（:07、:27、:47，台北時間）。
-2. 每次先跑 `guard`：這個鐘點已經有一次預報成功（或正在跑）就跳過，所以多次觸發只多花幾秒。
-3. `guard` 每次也呼叫 GitHub 的「啟用 workflow」API，重設公開 repo 60 天無活動就停用排程的計時，不需要推空 commit。
-4. **建議再加一個外部觸發**，讓「GitHub 排程整個停擺」也不影響。以 [cron-job.org](https://cron-job.org/)（免費，支援自訂 POST、header 與 body）為例：
+1. `hourly.yml` 每小時排六次（第 4、14、24、34、44、54 分）。
+2. 每次先跑 `guard`：這個鐘點已經有一次預報成功（或正在跑）就跳過，多次觸發只多花幾秒。`guard` 也呼叫 GitHub 的「啟用 workflow」API，重設公開 repo 60 天無活動就停用排程的計時。
+3. 擷取鏡頭的 `capture` 工作在日出、日落前後與琉璃光的夜裡會連續跑一小時以上；它在每個整點過 5 分檢查這個鐘點有沒有 hourly，沒有就自己啟動一次（`src/skyglow/kick.py`）。白天沒有事件窗的時段（大約 09–15 時）沒有擷取工作，這一層幫不上。
+4. **外部觸發（要「絕對」每小時，這一層必須設）**。以 [cron-job.org](https://cron-job.org/)（免費，支援自訂 POST、header 與 body）為例：
    - GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。Repository access 選 **Only select repositories** → `rosh-shuin/skyglow-tw`；Permissions → Repository permissions → **Actions: Read and write**（其他都不用）。到期日依需要設定，到期前要換新。
    - cron-job.org 新增 cronjob：
      - URL：`https://api.github.com/repos/rosh-shuin/skyglow-tw/actions/workflows/hourly.yml/dispatches`
-     - 排程：每小時第 12 分
+     - 排程：每小時第 9 分
      - Advanced → Request method：`POST`；Headers：`Authorization: Bearer <你的 token>`、`Accept: application/vnd.github+json`、`Content-Type: application/json`；Request body：`{"ref":"main"}`
    - 存檔後按 Test run，GitHub 回 `204` 就成功（Actions 分頁會出現一筆 `workflow_dispatch` 的 hourly）。
    - 這個 token 只能操作這個 repo 的 Actions，不能改程式碼；外洩時到同一頁刪除即可。
-5. 檢查方式：判讀與資料頁的「最近執行」與「7 天成功率」；網頁頂端的過期警告。
+   - 也可以用自己一直開著的電腦排程（例如已裝好並登入 `gh` 的 runner 主機）：每小時執行 `gh workflow run hourly.yml -R rosh-shuin/skyglow-tw`。
+5. 檢查方式：判讀與資料頁的「最近的執行」與「近 7 天每小時執行」；資料超過 90 分鐘沒更新時網頁頂端會警告。
 
 手動補跑：Actions → hourly → Run workflow（勾 `force` 會忽略「這個鐘點已經做過」）。
 
@@ -79,8 +80,8 @@ GitHub 的排程是盡力而為，不保證準時：這個 repo 在 2026-11-28 �
 
 | workflow | 觸發 | 做什麼 |
 |---|---|---|
-| `hourly.yml` | 每小時三次、手動、外部觸發 | guard → 取回狀態 → 地形屬性（需要時）→ 抓模式資料 → 計分 → 標註 → 重播歷史 → 驗證 → 存狀態 → 需要時派發擷取 → 建網頁、部署 |
-| `capture.yml` | `hourly` 派發 | 事件窗內依間隔擷取已核准鏡頭的快照特徵，上傳到 Release `skyglow-inbox` |
+| `hourly.yml` | 每小時六次、擷取工作補啟動、手動、外部觸發 | guard → 取回狀態 → 地形屬性（需要時）→ 抓模式資料 → 計分 → 標註 → 重播歷史 → 驗證 → 存狀態 → 需要時派發擷取 → 建網頁、部署 |
+| `capture.yml` | `hourly` 派發 | 事件窗內依間隔擷取已核准鏡頭的快照特徵，上傳到 Release `skyglow-inbox`；整點過 5 分沒有 hourly 就補啟動 |
 | `discover.yml` | 每天 12:07、手動 | 找每個地點 3 km 內（最遠放寬到 10 km）的公路局鏡頭，每支抓一張判斷有沒有天空，列在判讀與資料頁供核准 |
 | `intake.yml` | 標題以 `[skyglow]` 開頭的 issue（只接受 repo 擁有者） | 抽查結果、鏡頭核准與移除 |
 | `test.yml` | push、手動 | 離線測試 |
@@ -98,7 +99,7 @@ GitHub 的排程是盡力而為，不保證準時：這個 repo 在 2026-11-28 �
 
 ## 鏡頭
 
-目前啟用 6 支公路局鏡頭（`config/cameras.yaml`），2026-11-28 下午在瀏覽器實際看過畫面：八里左岸 2 支、淡水漁人碼頭 1 支（日落）、合歡山武嶺 2 支（雲海）、合歡山昆陽 1 支（雲海、琉璃光）。原本的 `wuling_pavilion`（武嶺亭）畫面多半是停車場，已停用。其他地點的候選由 `discover` 每天中午找，在判讀與資料頁勾選後開 issue 核准。YouTube 直播依其服務條款不自動擷取，只列連結。
+設定檔（`config/cameras.yaml`）啟用 6 支公路局鏡頭，2026-11-28 下午在瀏覽器看過畫面：八里左岸 2 支、淡水漁人碼頭 1 支（日落）、合歡山武嶺 2 支（雲海）、合歡山昆陽 1 支（雲海、琉璃光）。2026-11-28 23:39 由 issue #1 另外核准（`config/cameras_approved.json`）：台東三仙台 2 支（日出、日落）、八里左岸再 2 支（淡江大橋橋面、台 61 線 1K+305）、合歡山武嶺再 1 支（水晶宮旁）；和設定檔同一支、同一地點的核准只合併用途，不會重複擷取。原本的 `wuling_pavilion`（武嶺亭）畫面多半是停車場，已停用。其他地點的候選由 `discover` 每天中午找，在判讀與資料頁勾選後開 issue 核准。YouTube 直播依其服務條款不自動擷取，只列連結。
 
 影像隱私：原始影像任何地方都不存。設了 `SKYGLOW_VIEW_KEY` 時，每支鏡頭每個事件窗只留第一張、最亮、最後一張縮圖，以 AES-256-GCM 加密（金鑰由密碼經 PBKDF2-SHA256 60 萬次導出），網頁在瀏覽器內解密；加密檔是公開的，密碼強度就是全部的保護。
 
@@ -133,7 +134,7 @@ python -m pytest -q                   # 離線測試
 - **雲海判斷依賴模式的垂直解析度**：IFS 在 975/950/900/800 hPa 沒有資料，GFS、ICON 有；低層雲頂的高度誤差直接影響雲海分數。
 - **地形屬性的解析度**：地平線用 zoom 10（約 140 m 一格），近處小地物（樹、建物）不在其中。試算表裡有幾個點的地形高度和地名不太相符（例如「外澳沙灘（宜蘭）」108 m、「多良車站」−0.9 m），可能是座標位置的問題，值得核對。
 - **城市燈光是 2016 年的年合成**，之後的光害變化沒有反映。
-- **GitHub 排程沒有服務保證**：三個排程時段加外部觸發可以把漏跑降到很低，但不是零；判讀與資料頁會顯示漏掉的鐘點。
+- **GitHub 排程沒有服務保證**：沒有外部觸發時，白天沒有擷取工作的時段可能整段漏跑；設了外部觸發後只剩外部服務與 GitHub 同時出問題的情況。判讀與資料頁會顯示漏掉的鐘點。
 - **鏡頭方向無法自動確認**：discover 只能判斷畫面上方有沒有天空，朝向要人看過才知道。
 
 ## 資料來源與授權標示

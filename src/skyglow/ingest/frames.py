@@ -197,9 +197,10 @@ def capture_due(settings, conn, now: int, opener=None) -> int:
 
 
 def capture_loop(settings, plan: dict, until: int, sink, opener=None, clock=time.time, sleep=time.sleep,
-                 flush_every: float = 900.0) -> int:
+                 flush_every: float = 900.0, tick=None) -> int:
     """Capture until `until` (a GitHub-hosted job), sleeping between due grabs; bundles are flushed periodically so
-    a cancelled job loses at most `flush_every` seconds of frames."""
+    a cancelled job loses at most `flush_every` seconds of frames. `tick(now)` is called on every pass and the loop
+    also wakes at `tick.next_at` (skyglow.kick starts the hourly workflow if an hour went by without one)."""
     cams = {c["id"]: c for c in cammod.load_all(settings)}
     entries = plan.get("entries", []) if plan else []
     n = 0
@@ -210,12 +211,16 @@ def capture_loop(settings, plan: dict, until: int, sink, opener=None, clock=time
         if now >= until:
             break
         n += run_once(settings, plan, now, sink, opener)
+        if tick is not None:
+            tick(int(clock()))
         if clock() - last_flush >= flush_every:
             sink.flush()
             last_flush = clock()
         nxt = next_due(entries, cams, int(clock()) + 1, sink.last())
         if nxt is None or nxt >= until:
             break
+        if tick is not None and getattr(tick, "next_at", None):
+            nxt = min(nxt, tick.next_at)
         before = clock()
         sleep(max(1.0, nxt - before))
         stalled = stalled + 1 if clock() <= before else 0

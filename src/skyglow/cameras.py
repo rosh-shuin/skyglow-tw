@@ -66,11 +66,20 @@ def save_approved(settings, cams: list[dict]) -> Path:
 
 
 def load_all(settings) -> list[dict]:
+    """Configured cameras plus approved ones. An approval of a camera that is already configured for the same spot
+    (same THB id) adds its uses to that entry instead of a second camera, which would grab every picture twice."""
     cams = [dict(c) for c in settings.cameras]
-    seen = {c["id"] for c in cams}
     for c in load_approved(settings):
-        if c["id"] in seen:
-            cams = [c if x["id"] == c["id"] else x for x in cams]
+        same_id = [i for i, x in enumerate(cams) if x["id"] == c["id"]]
+        same_view = [i for i, x in enumerate(cams) if c.get("cctv_id") and x.get("cctv_id") == c.get("cctv_id")
+                     and x.get("site_id") == c.get("site_id")]
+        if same_id:
+            cams[same_id[0]] = c
+        elif same_view:
+            x = cams[same_view[0]]
+            if x.get("use") is not None and c.get("use") is not None:
+                x["use"] = list(dict.fromkeys(list(x["use"]) + list(c["use"])))
+            x.setdefault("approved_at", c.get("approved_at"))
         else:
             cams.append(c)
     return cams
