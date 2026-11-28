@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -100,7 +101,8 @@ def hours_needed(init_ts: int, now: int, horizon_h: float, step_h: int = 6, max_
     return [fh for fh in range(0, max_h + 1, step_h) if lo <= init_ts + fh * 3600 <= hi]
 
 
-def download(url: str, dest: Path, session=None, timeout: float = 300.0) -> Path:
+def download(url: str, dest: Path, session=None, timeout: float = 300.0, deadline: float | None = None) -> Path:
+    """Stream one file to disk; `deadline` (time.monotonic) bounds the whole download, not just each read."""
     s = session or requests.Session()
     with s.get(url, stream=True, timeout=timeout) as r:
         if r.status_code != 200:
@@ -108,7 +110,52 @@ def download(url: str, dest: Path, session=None, timeout: float = 300.0) -> Path
         with dest.open("wb") as f:
             for chunk in r.iter_content(1 << 20):
                 f.write(chunk)
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError(f"time limit reached while downloading {dest.name}")
     return dest
+
+
+def nearest_indices(lats, lons, pts, max_km: float = 12.0, cell_deg: float = 0.15) -> list:
+    """Index of the nearest grid point for each (lat, lon), or None when it is farther than `max_km` (outside the
+    model domain). Works for any grid shape.
+
+    eccodes' codes_grib_find_nearest rebuilds the coordinates of the whole grid on every call when the grid is not
+    regular latitude/longitude (WRF output is usually Lambert conformal): measured 19 ms per point on 75,000 grid
+    points, 98 ms on 300,000 and 222 ms on 800,000, so the 10,000 light-path points took most of an hour. Here the
+    coordinates are read once, bucketed into cells, and each point only looks at its neighbouring cells."""
+    import numpy as np
+
+    la = np.asarray(lats, dtype=float).ravel()
+    lo = np.asarray(lons, dtype=float).ravel()
+    lo = np.where(lo > 180.0, lo - 360.0, lo)
+    span = int(math.ceil(360.0 / cell_deg)) + 4
+    width = 2 * span
+    keys = (np.floor(la / cell_deg).astype(np.int64) + span) * width + (np.floor(lo / cell_deg).astype(np.int64) + span)
+    order = np.argsort(keys, kind="stable")
+    skeys = keys[order]
+    ri = max(1, math.ceil(max_km / (cell_deg * 111.2)))
+    out: list = []
+    for qla, qlo in pts:
+        qlo = qlo - 360.0 if qlo > 180.0 else qlo
+        qi, qj = math.floor(qla / cell_deg), math.floor(qlo / cell_deg)
+        rj = max(1, math.ceil(max_km / (cell_deg * 111.2 * max(math.cos(math.radians(qla)), 0.05))))
+        parts = []
+        for di in range(-ri, ri + 1):
+            row = (qi + di + span) * width + span
+            a = np.searchsorted(skeys, row + qj - rj, "left")
+            b = np.searchsorted(skeys, row + qj + rj, "right")
+            if b > a:
+                parts.append(order[a:b])
+        if not parts:
+            out.append(None)
+            continue
+        idx = np.concatenate(parts)
+        p1, p2 = math.radians(qla), np.radians(la[idx])
+        h = np.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * np.cos(p2) * np.sin(np.radians(lo[idx] - qlo) / 2) ** 2
+        d = 2 * 6371.0 * np.arcsin(np.sqrt(np.minimum(h, 1.0)))
+        j = int(np.argmin(d))
+        out.append(int(idx[j]) if d[j] <= max_km else None)
+    return out
 
 
 def grid_points(bbox: list[float], step: float) -> tuple[list[tuple[float, float]], dict]:
@@ -141,29 +188,27 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
     paths). Fields are matched by WMO GRIB2 codes; when the files carry no cloud cover, cloud layers are diagnosed
     from pressure-level humidity (Sundqvist), and the payload says so."""
     import eccodes as ec
-    from gribapi.errors import OutOfAreaError
 
     gpts, gspec = grid_points(bbox, step)
     index_cache: dict = {}
+    coords: dict = {}
+    stats: dict = {"grid_type": None, "packing": None, "grid_points": None, "fields": 0, "index_s": 0.0}
     times: list[int] = []
     site_vals: list[dict] = []
     grid_vals: list[dict] = []
     inventory: list = []
 
     def indices(g, pts):
-        key = (ec.codes_get(g, "gridType"), ec.codes_get_long(g, "Ni") if ec.codes_is_defined(g, "Ni") else 0,
-               ec.codes_get_long(g, "Nj") if ec.codes_is_defined(g, "Nj") else 0,
-               round(ec.codes_get_double(g, "latitudeOfFirstGridPointInDegrees"), 4),
-               round(ec.codes_get_double(g, "longitudeOfFirstGridPointInDegrees"), 4), len(pts), pts[0] if pts else None)
+        grid = (ec.codes_get(g, "gridType"), ec.codes_get_long(g, "numberOfDataPoints"),
+                round(ec.codes_get_double(g, "latitudeOfFirstGridPointInDegrees"), 4),
+                round(ec.codes_get_double(g, "longitudeOfFirstGridPointInDegrees"), 4))
+        key = grid + (len(pts), pts[0] if pts else None)
         if key not in index_cache:
-            out = []
-            for la, lo in pts:
-                try:
-                    r = ec.codes_grib_find_nearest(g, la, lo)[0]
-                    out.append(int(r["index"]) if r["distance"] <= 12.0 else None)
-                except OutOfAreaError:
-                    out.append(None)
-            index_cache[key] = out
+            t0 = time.perf_counter()
+            if grid not in coords:
+                coords[grid] = (ec.codes_get_double_array(g, "latitudes"), ec.codes_get_double_array(g, "longitudes"))
+            index_cache[key] = nearest_indices(*coords[grid], pts)
+            stats["index_s"] = round(stats["index_s"] + time.perf_counter() - t0, 3)
         return index_cache[key]
 
     cloud_seen = False
@@ -204,6 +249,10 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
                         continue
                     vals = ec.codes_get_values(g)
                     missing = ec.codes_get_double(g, "missingValue")
+                    if stats["grid_type"] is None:
+                        stats.update(grid_type=ec.codes_get(g, "gridType"), packing=ec.codes_get(g, "packingType"),
+                                     grid_points=ec.codes_get_long(g, "numberOfDataPoints"))
+                    stats["fields"] += 1
                     scale = -273.15 if name == "temperature" else 0.0
 
                     def pick(i):
@@ -246,14 +295,15 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
             else:
                 levels = {"cloud_cover_low": LOW, "cloud_cover_mid": MID, "cloud_cover_high": HIGH}[v]
                 rc = {"cloud_cover_low": 0.80, "cloud_cover_mid": 0.70, "cloud_cover_high": 0.60}[v]
-                cols[v] = [_layer_cloud(lambda p, i=i: (gv.get(f"relative_humidity_{p}hPa") or [None] * len(gpts))[i],
-                                        levels, rc) for i in range(len(gpts))]
+                rh = {p: gv.get(f"relative_humidity_{p}hPa") for p in levels}
+                cols[v] = [_layer_cloud(lambda p, i=i: rh[p][i] if rh.get(p) else None, levels, rc)
+                           for i in range(len(gpts))]
             cols[v] = [None if x is None else round(x, 1) for x in cols[v]]
         cols["precipitation"] = _rate(grid_vals, t, times, len(gpts))
         for v in GRID_VARS:
             grid_out[v].append(cols[v])
     return {"times": times, "cloud_source": "model" if have_cloud else "derived from humidity (Sundqvist)",
-            "sites": site_out, "grid": {**gspec, "vars": grid_out}, "inventory": inventory}
+            "sites": site_out, "grid": {**gspec, "vars": grid_out}, "inventory": inventory, "stats": stats}
 
 
 def _rate(grid_vals: list[dict], t: int, times: list[int], n: int) -> list:

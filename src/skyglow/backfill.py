@@ -94,7 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     models = preflight.models_in_use(conn, s)
     probe = (preflight.latest(conn) or {}).get("single_runs") or {}
     use_range = probe.get("date_range", True) is not False
-    budget = om.Budget(conn, s.models.get("budget") or {})
+    limits = s.models.get("budget") or {}
+    budget = om.Budget(conn, limits, reserve_hour=float(limits.get("backfill_reserve_hour", 600)),
+                       reserve_day=float(limits.get("backfill_reserve_day", 3500)))
     results = []
     day = start
     while day <= end:

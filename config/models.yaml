@@ -31,6 +31,12 @@ budget:
   per_minute: 500
   per_hour: 4000
   per_day: 8000
+  # Kept back from the history replay for the live forecasts. One live fetch of the five sites weighs about 195
+  # (site profiles 70, light paths 65, aerosol 59, computed 2026-11-28); profiles and paths are refetched every
+  # 3 hours or when a model has a new run, about 1,200-3,400 a day in all (README, API budget). A replayed day
+  # weighs about 195 as well.
+  backfill_reserve_hour: 600
+  backfill_reserve_day: 3500
 
 site_hourly:
   - cloud_cover_low
@@ -89,6 +95,7 @@ providers:
     bbox: [21.5, 118.5, 26.5, 123.5]   # 光路雲量取樣範圍（緯度、經度下限，緯度、經度上限）
     grid_deg: 0.05
     timeout_s: 600
+    max_seconds: 900         # whole download; past this the run skips WRF and tries again next hour
     weight: 1.0
     shadow: true
 

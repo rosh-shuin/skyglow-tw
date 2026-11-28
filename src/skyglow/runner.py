@@ -40,7 +40,8 @@ def run(kind: str, fn) -> int:
     conn.commit()
     conn.close()
     write_heartbeat(s.home, run_id, kind, status)
-    summary = {"run_id": run_id, "status": status, "steps": ctx.steps, "notes": ctx.notes[:20]}
+    summary = {"run_id": run_id, "status": status, "steps": ctx.steps, "background": ctx.background,
+               "notes": ctx.notes[:20]}
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     if error:
         print(error, file=sys.stderr)

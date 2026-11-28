@@ -55,7 +55,7 @@
 
 4. Workflow permissions 不用改：每個 workflow 都自己宣告需要的權限（`permissions:`）。如果 `intake` 推送時出現 403，再到 Settings → Actions → General 把 Workflow permissions 改成 Read and write。
 5. Actions → **probe** → Run workflow：在 GitHub runner 上實際連一次 Open-Meteo、公路局鏡頭清單與快照、氣象署 WRF（S3）、氣象署 API，結果寫在該次執行的 Summary。公路局那兩列失敗，就是 runner 的 IP 連不到，請改用 `SKYGLOW_CAPTURE_RUNNER`。
-6. Actions → **bootstrap** → Run workflow：preflight 失敗就停下；成功則重播過去 30 天、跑第一次預測、存檔。之後每小時自動執行。網頁網址是 `https://<帳號>.github.io/<repo>/`。
+6. Actions → **bootstrap** → Run workflow：preflight 失敗就停下；成功則先跑第一次預測，再用剩下的 Open-Meteo 額度重播過去 30 天（見〈API 額度〉），最後存檔。一小時內重播不完的日子，之後每晚自動補。之後每小時自動執行。網頁網址是 `https://<帳號>.github.io/<repo>/`。
 
 ### 每小時的 job
 
@@ -77,7 +77,7 @@
 | `discover.yml` | `intake` 派發、手動 | 找地點附近的公路局鏡頭，候選清單上傳成 Release 資產，下一小時出現在網頁 |
 | `probe.yml` | 手動 | 資料來源連線測試 |
 | `nightly.yml` | 手動 | 立刻跑一次每晚學習並備份（平常已併在每小時 job 裡） |
-| `bootstrap.yml` | 手動 | 上線前檢查 → 歷史重播 → 第一次預測 |
+| `bootstrap.yml` | 手動 | 上線前檢查 → 第一次預測 → 歷史重播 |
 | `test.yml` | push、手動 | 離線測試；檔案缺漏或壞掉會在 push 後幾分鐘內顯示，不必等到下一次每小時執行 |
 
 `hourly`、`nightly`、`bootstrap` 共用 concurrency group `skyglow-state`，不會同時改資料庫；擷取 job 不碰資料庫，只上傳檔案。
@@ -136,7 +136,7 @@ skyglow-tw/
 │  ├─ discover.yml         找地點附近的公路局鏡頭，產生候選清單
 │  ├─ probe.yml            手動：各資料來源在 GitHub runner 上連不連得到
 │  ├─ nightly.yml          手動：立刻跑一次每晚學習並備份
-│  ├─ bootstrap.yml        手動：上線前檢查 → 歷史重播 → 第一次預測
+│  ├─ bootstrap.yml        手動：上線前檢查 → 第一次預測 → 歷史重播
 │  └─ test.yml             push 時跑離線測試
 ├─ config/
 │  ├─ sites.yaml           地點：座標與海拔附來源；視野方位、地平線、燈光指數為假設值
@@ -615,7 +615,7 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 | 即時合計 | | | 約 1,210–3,375 |
 | 歷史重播 | 每天約 194 | — | 30 天約 5,830 |
 
-免費版上限為每日 10,000 次；程式另設每分 500、每小時 4,000、每日 8,000 的安全上限，超過時即時預測改用上一份資料、歷史重播停在當天，下次接著補。免費版限非商業用途，並須標示 Open-Meteo 與資料來源（網頁頁尾已加）。meteoblue 的額度另計，見上一節。
+免費版上限為每日 10,000 次；程式另設每分 500、每小時 4,000、每日 8,000 的安全上限，超過時即時預測改用上一份資料、歷史重播停在當天，下次接著補。歷史重播另外要留額度給即時預測：每小時最多用到 3,400、過去 24 小時合計最多 4,500（`budget.backfill_reserve_hour`、`backfill_reserve_day`）。2026-11-28 第一次 bootstrap 時還沒有這條規則，30 天重播用光了該小時的額度，第一次即時預測因此沒有任何模式資料。免費版限非商業用途，並須標示 Open-Meteo 與資料來源（網頁頁尾已加）。meteoblue 的額度另計，見上一節。
 
 ## 已知限制與未驗證事項
 
@@ -656,6 +656,7 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 - 2026-11-28 第一次在 GitHub 上跑 `probe`：Open-Meteo、公路局清單（2,360 支）與一張快照、氣象署 WRF（AWS，6 小時預報檔 182 MB）、氣象署測站（363 站）都連得到。其餘 workflow 還沒有完整跑過；Release 上傳、Pages 部署、issue 觸發只用假的 GitHub API 測過。
 - 公路局：從 GitHub runner 抓得到單張快照，但事件窗內連續擷取會不會被限速還沒測。
 - 氣象署 WRF 的檔名（`Model/M-A0064-{預報時數:03d}.grb2`）、sidecar `.json` 的欄位，來自第三方程式碼與 [Windy 論壇貼文](https://community.windy.com/topic/31647/numerical-models-from-central-weather-administration-taiwan)（該文說 3 km 為 M-A0064、在 `s3://cwaopendata/Model/`、一天 4 次、預報間隔 6 小時）。GRIB2 裡實際有哪些變數（有沒有雲量、哪些等壓面）也沒有用真檔確認；程式把實際清單寫進 `cwa_wrf_inventory`，沒有雲量就用相對濕度推算（Sundqvist，臨界值低／中／高雲 0.80／0.70／0.60 是假設），網頁會標示是哪一種。
+- 2026-11-28 第一次 bootstrap 的抓資料步驟花了 3,053 秒，當時 Open-Meteo 已因額度而跳過，所以時間幾乎都在氣象署 WRF（推論）。原因很可能是 eccodes 的逐點最近格點查詢：格點不是經緯度網格（WRF 通常是 Lambert）時，每查一點都重算整個格點的座標；本機實測 80 萬格點每點 0.22 秒，10,201 個光路格點約 38 分鐘。已改成一次讀出座標後分格查詢，同樣規模 0.4 秒；1158×673 格點、73 個欄位的合成檔，解一個檔 0.8 秒。實際的格點種類、下載秒數與解碼秒數會顯示在網頁背景資料。每個新的 WRF run 要下載約 6 個檔、約 1.1 GB；整段下載超過 15 分鐘就放棄這個 run，等下一個 run 再試。
 - 氣象署 API（測站、鄉鎮預報）的 JSON 結構：解析器同時接受兩種大小寫的欄位名稱，但沒有用真授權碼測過；鄉鎮預報天氣描述換成雲量等級的對照表是自訂的。
 - 60 天規則下，bot 推的空 commit 算不算「活動」：沒有查到 GitHub 的說明。
 - GitHub runner 的對外 IP 由很多使用者共用，若有人大量抓同一個網站，公路局或氣象署可能限速或封鎖該段 IP：推論，未測。

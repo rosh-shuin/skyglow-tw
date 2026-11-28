@@ -25,6 +25,7 @@ class Context:
     transport: object
     notes: list[str] = field(default_factory=list)
     steps: dict = field(default_factory=dict)
+    background: dict = field(default_factory=dict)  # seconds and outcome per background source; never fails a run
     new_labels: int = 0
     fetch_errors: dict = field(default_factory=dict)
     refs: dict = field(default_factory=dict)
@@ -207,13 +208,18 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
             data["models"] = [x for x in body["models"] if x in models] or body["models"]
     for model in missing_models(data.get("site") or {}, data["models"]):
         ctx.note(f"site data: model {model} returned no cloud_cover_low values; check response key naming")
+    t0 = time.perf_counter()
     data["meteoblue"], data["meteoblue_age"] = ingest_meteoblue(ctx)
+    ctx.background["meteoblue"] = {"ok": True, "s": round(time.perf_counter() - t0, 3)}
+    t0 = time.perf_counter()
     try:
         wrf = ensure_wrf(ctx, lp)
+        ctx.background["cwa_wrf"] = {"ok": True, "s": round(time.perf_counter() - t0, 3)}
     except Exception as exc:  # background data must never stop the forecast
         wrf = None
+        ctx.background["cwa_wrf"] = {"ok": False, "s": round(time.perf_counter() - t0, 3),
+                                "error": redact.text(f"{type(exc).__name__}: {exc}")[:200]}
         ctx.note(f"cwa_wrf: {type(exc).__name__}: {str(exc)[:200]}")
-        db.set_meta(ctx.conn, "cwa_wrf_error", db.dumps({"at": ctx.now, "error": redact.text(str(exc))[:300]}))
     if wrf:
         model_id, (wsites, wpaths), age = wrf
         for key, series in wsites.items():
@@ -222,10 +228,14 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
             data.setdefault("path", {}).setdefault(key, {})[model_id] = series
         data["models"] = list(data["models"]) + [model_id]
         ages[model_id] = age
+    t0 = time.perf_counter()
     try:
         data["cwa"] = ensure_cwa(ctx)
+        ctx.background["cwa_api"] = {"ok": True, "s": round(time.perf_counter() - t0, 3)}
     except Exception as exc:
         data["cwa"] = {}
+        ctx.background["cwa_api"] = {"ok": False, "s": round(time.perf_counter() - t0, 3),
+                                "error": redact.text(f"{type(exc).__name__}: {exc}")[:200]}
         ctx.note(f"cwa api: {type(exc).__name__}: {str(exc)[:200]}")
     ctx.conn.commit()
     return data, ages
@@ -251,18 +261,36 @@ def ensure_wrf(ctx: Context, lp: dict):
         if not hours:
             raise RuntimeError(f"run {timeutil.iso_local(info['init_ts'])} does not cover the next day")
         levels = set(s.models["lower_levels"]) | set(s.models["upper_levels"])
-        with tempfile.TemporaryDirectory() as tmp:
-            files = [cwa.download(cwa.wrf_url(base, dataset, fh, "grb2"), Path(tmp) / f"{fh:03d}.grb2",
-                                  timeout=float(cfg.get("timeout_s", 600))) for fh in hours]
-            body = cwa.extract(files, [x.key for x in s.active_sites], cfg["bbox"], float(cfg.get("grid_deg", 0.05)),
-                               levels)
+        failed = db.loads(db.get_meta(ctx.conn, "cwa_wrf_error", "") or "null") or {}
+        if failed.get("init") == info["init_ts"] and ctx.now - int(failed.get("at") or 0) < 6 * 3600:
+            raise RuntimeError(f"run {timeutil.iso_local(info['init_ts'])} already failed "
+                               f"({str(failed.get('error', ''))[:120]}); not retried until the next run")
+        t0 = time.monotonic()
+        deadline = t0 + float(cfg.get("max_seconds", 900))
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                files = [cwa.download(cwa.wrf_url(base, dataset, fh, "grb2"), Path(tmp) / f"{fh:03d}.grb2",
+                                      timeout=float(cfg.get("timeout_s", 600)), deadline=deadline) for fh in hours]
+                size = sum(f.stat().st_size for f in files)
+                t1 = time.monotonic()
+                body = cwa.extract(files, [x.key for x in s.active_sites], cfg["bbox"],
+                                   float(cfg.get("grid_deg", 0.05)), levels)
+                t2 = time.monotonic()
+        except Exception as exc:
+            db.set_meta(ctx.conn, "cwa_wrf_error", db.dumps({
+                "at": ctx.now, "init": info["init_ts"], "seconds": round(time.monotonic() - t0, 1),
+                "error": redact.text(f"{type(exc).__name__}: {exc}")[:300]}))
+            raise
         body.update(init=info["init_ts"], dataset=dataset, hours=hours)
         inventory = body.pop("inventory", [])
+        timing = {"files": len(files), "bytes": size, "download_s": round(t1 - t0, 1), "extract_s": round(t2 - t1, 1),
+                  **body.pop("stats", {})}
         om.record(ctx.conn, s.home, "cwa_wrf", cwa.wrf_url(base, dataset, 0, "grb2"), [model_id], [dataset], 4,
                   [om.Point(*x.key) for x in s.active_sites], [body], ctx.now, 0.0, "ok", dataset, info["init_ts"])
         db.set_meta(ctx.conn, "cwa_wrf_status", db.dumps({
             "init": info["init_ts"], "fetched_at": ctx.now, "hours": hours, "cloud_source": body["cloud_source"],
-            "site_vars": sorted({v for d in body["sites"].values() for v in d}), "resolution": info.get("resolution")}))
+            "site_vars": sorted({v for d in body["sites"].values() for v in d}), "resolution": info.get("resolution"),
+            **timing}))
         if inventory:
             db.set_meta(ctx.conn, "cwa_wrf_inventory", db.dumps(inventory))
         last = latest_ok(ctx.conn, "cwa_wrf", s.home)

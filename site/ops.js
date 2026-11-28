@@ -227,7 +227,10 @@
         h("tbody", {}, members))),
       h("p", { class: "meta" }, "背景成員要在至少 30 個已標註窗上、加入後 Brier 分數 95% 區間低於 0，才會納入公開的預測。"),
       h("p", {}, wrf.init_local ? `氣象署 WRF 3 km：初始時間 ${wrf.init_local.replace("T", " ").slice(0, 16)}，雲量${wrf.cloud_source === "model" ? "取自模式" : "由濕度推估"}，預報時間 ${(wrf.hours || []).join("、")} 小時`
+          + (wrf.download_s != null ? `；下載 ${wrf.files} 個檔 ${(wrf.bytes / 1e6).toFixed(0)} MB 花 ${wrf.download_s} 秒，解碼 ${wrf.extract_s} 秒（格點 ${wrf.grid_type || "?"}、${wrf.grid_points ? wrf.grid_points.toLocaleString() : "?"} 點、${wrf.packing || "?"}）` : "")
         : `氣象署 WRF 3 km：尚未取得${bg.cwa_wrf_error ? `（${bg.cwa_wrf_error.error}）` : ""}`),
+      wrf.init_local && bg.cwa_wrf_error && bg.cwa_wrf_error.init > wrf.init
+        ? h("p", { class: "meta" }, `較新的一次（${new Date(bg.cwa_wrf_error.init * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC）沒有取得：${bg.cwa_wrf_error.error}`) : null,
       bg.cwa_key ? null : h("p", { class: "meta" }, "沒有設定 CWA_API_KEY：測站觀測與鄉鎮預報暫停。"),
       obsSites.length ? h("details", {}, h("summary", {}, `氣象署測站（${obs.stations} 站，${(obs.fetched_local || "").slice(11, 16)}）`), h("ul", {}, obsSites)) : null,
       town.sites ? h("p", { class: "meta" }, `鄉鎮預報：${Object.entries(town.sites).map(([k, v]) => `${k}→${v}`).join("、")}`) : null,

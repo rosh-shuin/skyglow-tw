@@ -241,7 +241,7 @@ def test_hourly_pipeline_keeps_wrf_in_the_background(env, monkeypatch, tmp_path)
 
     downloads = []
 
-    def fake_download(url, dest, session=None, timeout=300.0):
+    def fake_download(url, dest, session=None, timeout=300.0, deadline=None):
         downloads.append(url)
         fh = int(url.rsplit("-", 1)[1].split(".")[0])
         src = grib_dir / f"{fh}.grb2"
@@ -270,3 +270,126 @@ def test_hourly_pipeline_keeps_wrf_in_the_background(env, monkeypatch, tmp_path)
     assert len([u for u, _ in ctx2.transport.calls if "M-A0064" in u]) == 1 and len(downloads) == first
     assert "cwa_wrf3" in {r[0] for r in conn.execute("SELECT model FROM feature_snapshot WHERE issue_time=?", (now + 3600,))}
     conn.close()
+
+
+def _lambert_msg(sample: str, code: tuple, tofs: int, level: int, fn, valid_ts: int, init_ts: int,
+                 nx: int = 300, ny: int = 250):
+    """A Lambert conformal message (the usual WRF projection) over Taiwan, 3 km spacing; values = fn(lat, lon)."""
+    import eccodes as ec
+
+    g = ec.codes_grib_new_from_samples(sample)
+    ec.codes_set(g, "gridDefinitionTemplateNumber", 30)
+    for k, v in (("Nx", nx), ("Ny", ny), ("latitudeOfFirstGridPointInDegrees", 20.0),
+                 ("longitudeOfFirstGridPointInDegrees", 116.5), ("LaDInDegrees", 23.5), ("LoVInDegrees", 121.0),
+                 ("Latin1InDegrees", 10.0), ("Latin2InDegrees", 40.0), ("DxInMetres", 3000), ("DyInMetres", 3000)):
+        ec.codes_set(g, k, v)
+    init = timeutil.to_utc(init_ts)
+    ec.codes_set(g, "dataDate", int(init.strftime("%Y%m%d")))
+    ec.codes_set(g, "dataTime", int(init.strftime("%H%M")))
+    ec.codes_set(g, "forecastTime", (valid_ts - init_ts) // 3600)
+    for k, v in zip(("discipline", "parameterCategory", "parameterNumber"), code):
+        ec.codes_set(g, k, v)
+    ec.codes_set(g, "typeOfFirstFixedSurface", tofs)
+    if tofs == 100:
+        ec.codes_set(g, "level", level)
+    elif tofs == 103:
+        ec.codes_set(g, "scaleFactorOfFirstFixedSurface", 0)
+        ec.codes_set(g, "scaledValueOfFirstFixedSurface", level)
+    ec.codes_set_values(g, [0.0] * (nx * ny))  # size the data section before asking for coordinates
+    lats = ec.codes_get_double_array(g, "latitudes")
+    lons = ec.codes_get_double_array(g, "longitudes")
+    ec.codes_set_values(g, fn(lats, lons))
+    return g
+
+
+def test_nearest_indices_match_brute_force_on_a_curved_grid():
+    import numpy as np
+
+    jj, ii = np.meshgrid(np.arange(220), np.arange(160), indexing="ij")
+    lats = 20.0 + 0.03 * jj + 0.004 * ii
+    lons = 117.0 + 0.033 * ii - 0.003 * jj + 0.00002 * jj * ii
+    rng = np.random.default_rng(7)
+    pts = [(float(a), float(b)) for a, b in zip(rng.uniform(21, 25, 400), rng.uniform(118, 121.5, 400))]
+    pts += [(10.0, 100.0), (40.0, 150.0)]
+    got = cwa.nearest_indices(lats, lons, pts)
+    la, lo = lats.ravel(), lons.ravel()
+    for (qa, qo), g in zip(pts, got):
+        p1, p2 = np.radians(qa), np.radians(la)
+        h = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(np.radians(lo - qo) / 2) ** 2
+        d = 2 * 6371.0 * np.arcsin(np.sqrt(h))
+        assert g == (int(np.argmin(d)) if d.min() <= 12.0 else None)
+    assert got[-2:] == [None, None]
+
+
+def test_extract_on_a_lambert_grid_is_fast_and_right(tmp_path):
+    """The production path: on a Lambert grid the old per-point lookup took about 3 minutes for the 10,201 light-path
+    points of this 75,000-point grid (and most of an hour on the real 3 km grid)."""
+    import time
+
+    import eccodes as ec
+
+    init = timeutil.parse_iso("2026-11-27T18:00:00+00:00")
+    valid = init + 12 * 3600
+    low = lambda la, lo: 100.0 * (la - 20.0) / 8.0  # noqa: E731 - cloud rises with latitude, easy to check
+    msgs = []
+    for p, rh in ((925, 95.0), (850, 95.0), (700, 40.0), (500, 30.0), (300, 70.0)):
+        for code, value in (((0, 1, 1), rh), ((0, 0, 0), 280.0), ((0, 3, 5), (1000 - p) * 10.0), ((0, 2, 2), 3.0),
+                            ((0, 2, 3), 4.0)):
+            msgs.append(_lambert_msg("regular_ll_pl_grib2", code, 100, p, lambda la, lo, v=value: la * 0 + v, valid, init))
+    msgs.append(_lambert_msg("regular_ll_sfc_grib2", (0, 6, 3), 214, 0, low, valid, init))
+    msgs.append(_lambert_msg("regular_ll_sfc_grib2", (0, 6, 4), 224, 0, lambda la, lo: la * 0 + 20.0, valid, init))
+    msgs.append(_lambert_msg("regular_ll_sfc_grib2", (0, 6, 5), 234, 0, lambda la, lo: la * 0 + 55.0, valid, init))
+    path = tmp_path / "lambert.grb2"
+    with path.open("wb") as f:
+        for g in msgs:
+            ec.codes_write(g, f)
+            ec.codes_release(g)
+    bbox = [21.5, 118.5, 26.5, 123.5]
+    t0 = time.perf_counter()
+    out = cwa.extract([path], [(24.137, 121.276), (25.155, 121.437)], bbox, 0.05, {925, 850, 700, 500, 300})
+    took = time.perf_counter() - t0
+    assert out["stats"]["grid_type"] == "lambert" and out["stats"]["grid_points"] == 75000
+    assert took < 20, took
+    assert out["cloud_source"] == "model"
+    assert abs(out["sites"]["24.1370,121.2760"]["cloud_cover_low"][0] - low(24.137, 0)) < 1.0
+    gpts, _ = cwa.grid_points(bbox, 0.05)
+    vals = out["grid"]["vars"]["cloud_cover_low"][0]
+    for k in (0, len(gpts) // 2, len(gpts) - 1):
+        assert abs(vals[k] - low(gpts[k][0], 0)) < 1.0
+    assert out["sites"]["25.1550,121.4370"]["relative_humidity_925hPa"][0] == 95.0
+
+
+def test_failed_wrf_run_is_not_retried_every_hour(env, monkeypatch):
+    from skyglow import pipeline, settings as settings_mod
+    from synthetic import SyntheticTransport
+
+    s = settings_mod.load()
+    now = timeutil.now_ts()
+    init = now - now % 21600 - 21600
+
+    class T(SyntheticTransport):
+        def get_json(self, url, params):
+            if url.endswith("M-A0064-000.json"):
+                return {"cwaopendata": {"dataset": {"datasetInfo": {"InitialTime": timeutil.to_utc(init).strftime("%Y%m%d%H%M")}}}}
+            return super().get_json(url, params)
+
+    tries = []
+
+    def too_slow(url, dest, session=None, timeout=300.0, deadline=None):
+        tries.append(url)
+        raise TimeoutError(f"time limit reached while downloading {dest.name}")
+
+    monkeypatch.setattr(cwa, "download", too_slow)
+    conn = db.connect(s.db_path)
+    ctx = pipeline.Context(s, conn, now, T())
+    pipeline.hourly(ctx)
+    assert ctx.steps["score"]["ok"] and ctx.background["cwa_wrf"]["ok"] is False
+    assert "cwa_api" in ctx.background and "meteoblue" in ctx.background
+    assert all(v["ok"] for v in ctx.steps.values())  # a background source never fails the run
+    err = db.loads(db.get_meta(conn, "cwa_wrf_error"))
+    assert err["init"] == init and "TimeoutError" in err["error"] and len(tries) == 1
+    ctx2 = pipeline.Context(s, conn, now + 3600, T())
+    pipeline.hourly(ctx2)
+    assert len(tries) == 1 and "not retried" in ctx2.background["cwa_wrf"]["error"]
+    conn.close()
+

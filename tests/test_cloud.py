@@ -360,3 +360,26 @@ def test_api_keys_never_reach_stored_or_published_files(settings, conn, tmp_path
     (site / "c.json").write_text("{}", encoding="utf-8")
     assert publish.scrub_tree(site) == ["a.json", "b.png"]
     assert not (site / "b.png").exists() and key not in (site / "a.json").read_text(encoding="utf-8")
+
+
+def test_replay_keeps_budget_for_the_live_forecasts(conn):
+    from skyglow.ingest import openmeteo as om
+
+    now = timeutil.now_ts()
+    conn.execute("INSERT INTO nwp_run(kind, models, fetched_at, n_points, weight, status) VALUES "
+                 "('hc_site', '[]', ?, 5, 3300, 'ok')", (now - 60,))
+    limits = {"per_hour": 4000, "per_day": 8000}
+    om.Budget(conn, limits, sleeper=lambda s: None).acquire(200)  # a live fetch still fits
+    replay = om.Budget(conn, limits, sleeper=lambda s: None, reserve_hour=600, reserve_day=3000)
+    with pytest.raises(om.BudgetExceeded, match="kept for live forecasts"):
+        replay.acquire(200)
+
+
+def test_bootstrap_makes_the_live_forecast_before_the_replay():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    wf = yaml.safe_load((root / ".github" / "workflows" / "bootstrap.yml").read_text(encoding="utf-8"))
+    names = [step.get("name", "") for step in wf["jobs"]["bootstrap"]["steps"]]
+    assert names.index("First live forecast") < names.index("Replay archived model runs")
+

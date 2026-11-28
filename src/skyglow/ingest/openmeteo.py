@@ -115,11 +115,16 @@ def parse(payloads: list, points: list[Point], variables: list[str], models: lis
 
 
 class Budget:
-    def __init__(self, conn, limits: dict, sleeper=time.sleep, clock=time.monotonic):
+    """Weighted Open-Meteo calls over the last minute, hour and day. `reserve_hour`/`reserve_day` are held back for
+    the live forecasts: the history replay uses them, so it can never spend what the next hourly run needs."""
+
+    def __init__(self, conn, limits: dict, sleeper=time.sleep, clock=time.monotonic,
+                 reserve_hour: float = 0.0, reserve_day: float = 0.0):
         self.conn = conn
         self.per_minute = float(limits.get("per_minute", 500))
-        self.per_hour = float(limits.get("per_hour", 4000))
-        self.per_day = float(limits.get("per_day", 8000))
+        self.per_hour = float(limits.get("per_hour", 4000)) - float(reserve_hour)
+        self.per_day = float(limits.get("per_day", 8000)) - float(reserve_day)
+        self.reserved = (float(reserve_hour), float(reserve_day))
         self.sleep = sleeper
         self.clock = clock
         self.recent: list[tuple[float, float]] = []
@@ -133,10 +138,11 @@ class Budget:
         if weight > self.per_minute:
             raise BudgetExceeded(f"single request weight {weight:.1f} exceeds per-minute limit")
         now = timeutil.now_ts()
+        keep = " (the rest is kept for live forecasts)" if any(self.reserved) else ""
         if self.used_since(now - 86400) + self.pending + weight > self.per_day:
-            raise BudgetExceeded("daily weighted-call budget reached")
+            raise BudgetExceeded("daily weighted-call budget reached" + keep)
         if self.used_since(now - 3600) + self.pending + weight > self.per_hour:
-            raise BudgetExceeded("hourly weighted-call budget reached")
+            raise BudgetExceeded("hourly weighted-call budget reached" + keep)
         while True:
             t = self.clock()
             self.recent = [(ts, w) for ts, w in self.recent if t - ts < 60]
