@@ -10,8 +10,8 @@ on:
         description: "Capture until this Unix time"
         required: true
 
-concurrency:
-  group: skyglow-capture-${{ inputs.until }}
+concurrency:            # one capture job at a time: a newer one waits for the running one instead of grabbing the
+  group: skyglow-capture  # same cameras twice (seen on 2026-11-29 07:19 and 07:29)
   cancel-in-progress: false
 
 permissions:

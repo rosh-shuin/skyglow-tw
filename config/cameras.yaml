@@ -78,6 +78,108 @@ cameras:
     ground_box: [0.0, 0.3, 0.5, 0.9]
     source: 交通部公路局
     license: 政府資料開放授權條款-第1版
+  # ---- 2026-11-29 07:35 逐支看過白天畫面後加入（45 支候選看了 45 支，維修圖 8 支、隧道或天空太小的不收）。
+  #      鏡頭朝向無法由資料確認，是從畫面推斷；日落的鏡頭在西部濱海公路上、天空占三到五成，日落時看得到天空的雲色。
+  # 永安漁港（日落）：台61線 48K+850，0.7 km，高架道路，天空約四成
+  - id: yongan_61_48k850
+    site_id: s24988_121015
+    capture: thb
+    cctv_id: CCTV-13-0610-048-005
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.4]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 竹圍漁港（日落）：台15線 25K+150，1.3 km，路口與燈塔，天空約三成半
+  - id: zhuwei_15_25k150
+    site_id: s25116_121244
+    capture: thb
+    cctv_id: CCTV-13-0150-025-002
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.35]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 苗栗後龍好望角（日落）：台61線 102K+790，1.5 km，天空約三成
+  - id: houlong_61_102k790
+    site_id: s24617_120764
+    capture: thb
+    cctv_id: CCTV-21-0610-102-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.3]
+    ground_box: [0.0, 0.5, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 通霄海岸（日落）：台61線 122K+560，0.8 km，天空約兩成半
+  - id: tongxiao_61_122k560
+    site_id: s24488_120680
+    capture: thb
+    cctv_id: CCTV-21-0610-122-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.25]
+    ground_box: [0.0, 0.5, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 王功漁港（日落）：王功交流道 193K+090，2.0 km，開闊，天空約四成半
+  - id: wanggong_61_193k090
+    site_id: s23966_120323
+    capture: thb
+    cctv_id: CCTV-23-0610-193-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.45]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 芳苑海空步道（日落）：台76線 0K+150，1.7 km，天空約一半
+  - id: fangyuan_76_0k150
+    site_id: s23925_120316
+    capture: thb
+    cctv_id: CCTV-28-0760-000-001
+    use: [FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.5]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 外澳沙灘（朝燒）：台2線 130K+050，2.1 km，沿海岸朝北，右側是海與東方天空（天空偏少，存疑）
+  - id: waiao_2_130k050
+    site_id: s24883_121842
+    capture: thb
+    cctv_id: CCTV-41-0020-130-001
+    use: [FIRE_SR]
+    sky_box: [0.0, 0.0, 1.0, 0.2]
+    ground_box: [0.0, 0.45, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 多良車站（朝燒）：台9線 398K+750，1.4 km，懸崖邊道路，左側是海，天空約兩成、偏霧（存疑）
+  - id: duoliang_9_398k750
+    site_id: s22509_120962
+    capture: thb
+    cctv_id: CCTV-37-0090-398-005
+    use: [FIRE_SR]
+    sky_box: [0.0, 0.0, 1.0, 0.2]
+    ground_box: [0.0, 0.45, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 隙頂觀景平台（雲海）：台18線 52K+480，1.1 km，左側山谷有霧，看得到谷裡的雲
+  - id: xiding_18_52k480
+    site_id: s23424_120653
+    capture: thb
+    cctv_id: CCTV-56-0180-052-002
+    use: [SEA]
+    sky_box: [0.0, 0.0, 1.0, 0.2]
+    ground_box: [0.0, 0.45, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+  # 頂石棹（雲海）：嘉156線八八新舍，2.1 km，背景是有霧的遠山，天空約兩成半
+  - id: dingshizhuo_156_888
+    site_id: s23478_120701
+    capture: thb
+    cctv_id: CCTV-56-0180-060-002
+    use: [SEA]
+    sky_box: [0.0, 0.0, 1.0, 0.25]
+    ground_box: [0.0, 0.5, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
 
   # ---- 官方直播：只列連結供人工抽查（YouTube 服務條款不允許自動擷取）
   - id: bali_left_bank_stream

@@ -31,7 +31,7 @@
 | `terrarium_12_3429_1750.png` 等 4 張 | AWS Terrain Tiles `terrarium/12/{x}/{y}.png` | 淡水、大屯山一帶；外海存成 0 m，只有岸邊像素低於 0 |
 | `gibs_black_marble_taipei_100px.png` | NASA GIBS WMS，`VIIRS_Black_Marble`、TIME=2016-01-01、BBOX=24.9,121.3,25.3,121.7、100×100 px | 城市燈光 |
 | `site_attrs_2026-11-28.json` | 正式程式（`skyglow.terrain`）在 runner 上用 AWS 地形圖磚與 NASA 夜間燈光算出的 96 個座標屬性 | 管線測試只寫入北端 6 個座標的屬性，其餘座標沒有屬性、不預報 |
-| `thb_cctvs_subset.xml` | 公路局 `cctvs.xml`（2026-11-27 版，共 2360 支）原文摘出 16 支：武嶺 8 公里內全部，加上設定檔裡八里、淡水的 3 支 | 鏡頭影像不入庫（隱私），測試用程式產生的 JPEG 只測影像處理流程 |
+| `thb_cctvs_subset.xml` | 公路局 `cctvs.xml`（2026-11-27 版，共 2360 支）原文摘出 29 支：武嶺 8 公里內全部，加上設定檔與核准清單裡的其他鏡頭 | 鏡頭影像不入庫（隱私），測試用程式產生的 JPEG 只測影像處理流程 |
 
 另外兩處是**為了測程式而建構的輸入**，不是觀測資料，用在哪裡都寫明：
 - `test_cwa.py` 用 eccodes 組出小型 GRIB 訊息，測 WRF 解碼與最近格點；真實的 WRF 檔一個約 180 MB，無法入庫。

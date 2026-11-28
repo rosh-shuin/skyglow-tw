@@ -91,6 +91,24 @@ def requests_opener(url: str, timeout: float):
     return r.headers.get("Content-Type", ""), r.iter_content(chunk_size=16384), r.close
 
 
+# When a camera is down, THB answers with a 1024 x 1024 stand-in picture (a wrench for maintenance, a red cross for
+# no signal) instead of an error. Live frames are 320 x 180 up to 1280 x 720, never square; on 2026-11-29 morning the
+# stand-ins scored as "a lot of sky" in discovery, so they are refused here.
+PLACEHOLDER_SIZES = {(1024, 1024)}
+
+
+def is_placeholder(data: bytes) -> bool:
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as im:
+            return tuple(im.size) in PLACEHOLDER_SIZES
+    except Exception:
+        return False
+
+
 def fetch_image(url: str, timeout: float = 15.0, opener=None) -> bytes:
     ctype, chunks, close = (opener or requests_opener)(url, timeout)
     try:
@@ -105,6 +123,8 @@ def fetch_image(url: str, timeout: float = 15.0, opener=None) -> bytes:
             close()
     if image_kind(data) is None:
         raise ValueError(f"not an image (content-type {ctype!r})")
+    if is_placeholder(data):
+        raise ValueError("公路局替代圖（鏡頭維修中或沒有訊號），不是即時畫面")
     return data
 
 

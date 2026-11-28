@@ -5,6 +5,54 @@
   <LinkVersion>24.01.1</LinkVersion>
   <CCTVs>
     <CCTV>
+        <CCTVID>CCTV-13-0610-048-005</CCTVID>
+        <SubAuthorityCode>THB-1R</SubAuthorityCode>
+        <LinkID>1006101110010H</LinkID>
+        <VideoStreamURL>https://cctv-ss08.thb.gov.tw:443/T61-48K+850</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss08.thb.gov.tw:443/T61-48K+850/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>121.0197</PositionLon>
+        <PositionLat>24.98357</PositionLat>
+        <SurveillanceDescription>台61線48K+850</SurveillanceDescription>
+        <RoadID>100610</RoadID>
+        <RoadName>台61線</RoadName>
+        <RoadClass>1</RoadClass>
+        <RoadDirection>N</RoadDirection>
+        <LocationMile>48K+850</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-13-0150-025-002</CCTVID>
+        <SubAuthorityCode>THB-1R</SubAuthorityCode>
+        <LinkID>6382570500010H</LinkID>
+        <VideoStreamURL>https://cctv-ss01.thb.gov.tw:443/T15-25K+150</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss01.thb.gov.tw:443/T15-25K+150/snapshot</VideoImageURL>
+        <LocationType>1</LocationType>
+        <PositionLon>121.2567</PositionLon>
+        <PositionLat>25.11321</PositionLat>
+        <SurveillanceDescription>大園鄉西部濱海公路(台15線25K+150)(N)</SurveillanceDescription>
+        <RoadID>638257H</RoadID>
+        <RoadName>濱海路一段</RoadName>
+        <RoadClass>6</RoadClass>
+        <RoadDirection>SW</RoadDirection>
+        <LocationMile>25K+150</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-21-0610-102-001</CCTVID>
+        <SubAuthorityCode>THB-2R</SubAuthorityCode>
+        <LinkID>1006100009840K</LinkID>
+        <VideoStreamURL>https://cctv-ss08.thb.gov.tw:443/T61-102K+790</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss08.thb.gov.tw:443/T61-102K+790/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>120.7744973</PositionLon>
+        <PositionLat>24.626254</PositionLat>
+        <SurveillanceDescription>後龍鎮-西濱公路=126線勝利路北向旁(逆樁)</SurveillanceDescription>
+        <RoadID>100610</RoadID>
+        <RoadName>台61線</RoadName>
+        <RoadClass>1</RoadClass>
+        <RoadDirection>S</RoadDirection>
+        <LocationMile>102K+790</LocationMile>
+    </CCTV>
+    <CCTV>
         <CCTVID>CCTV-25-0080-109-001</CCTVID>
         <SubAuthorityCode>THB-2R</SubAuthorityCode>
         <LinkID>3000800110845M</LinkID>
@@ -85,6 +133,70 @@
         <LocationMile>32K+781</LocationMile>
     </CCTV>
     <CCTV>
+        <CCTVID>CCTV-21-0610-122-001</CCTVID>
+        <SubAuthorityCode>THB-2R</SubAuthorityCode>
+        <LinkID>1006100111732K</LinkID>
+        <VideoStreamURL>https://cctv-ss08.thb.gov.tw:443/T61-122K+560</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss08.thb.gov.tw:443/T61-122K+560/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>120.676283</PositionLon>
+        <PositionLat>24.494138</PositionLat>
+        <SurveillanceDescription>通霄鎮立游泳池旁</SurveillanceDescription>
+        <RoadID>100610</RoadID>
+        <RoadName>台61線</RoadName>
+        <RoadClass>1</RoadClass>
+        <RoadDirection>N</RoadDirection>
+        <LocationMile>122K+560</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-23-0610-193-001</CCTVID>
+        <SubAuthorityCode>THB-2R</SubAuthorityCode>
+        <LinkID>1006100018757N</LinkID>
+        <VideoStreamURL>https://cctv-ss08.thb.gov.tw:443/T61-193K+090</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss08.thb.gov.tw:443/T61-193K+090/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>120.341938</PositionLon>
+        <PositionLat>23.969596</PositionLat>
+        <SurveillanceDescription>王功交流道</SurveillanceDescription>
+        <RoadID>100610</RoadID>
+        <RoadName>台61線</RoadName>
+        <RoadClass>1</RoadClass>
+        <RoadDirection>S</RoadDirection>
+        <LocationMile>193K+090</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-33-0110-110-003</CCTVID>
+        <SubAuthorityCode>THB-3R</SubAuthorityCode>
+        <LinkID>3001100010958V</LinkID>
+        <VideoStreamURL>https://cctv-ss05.thb.gov.tw:443/T11-110K+100</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss05.thb.gov.tw:443/T11-110K+100/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>121.3961111</PositionLon>
+        <PositionLat>23.12555556</PositionLat>
+        <SurveillanceDescription>台11線110K+100</SurveillanceDescription>
+        <RoadID>300110</RoadID>
+        <RoadName>台11線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>S</RoadDirection>
+        <LocationMile>110K+100</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-33-0110-111-003</CCTVID>
+        <SubAuthorityCode>THB-3R</SubAuthorityCode>
+        <LinkID>3001100111129V</LinkID>
+        <VideoStreamURL>https://cctv-ss05.thb.gov.tw:443/T11-112K+700</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss05.thb.gov.tw:443/T11-112K+700/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>121.38755</PositionLon>
+        <PositionLat>23.113834</PositionLat>
+        <SurveillanceDescription>台11線112K+700</SurveillanceDescription>
+        <RoadID>300110</RoadID>
+        <RoadName>台11線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>N</RoadDirection>
+        <LocationMile>111K+650</LocationMile>
+    </CCTV>
+    <CCTV>
         <CCTVID>CCTV-44-014A-036-001</CCTVID>
         <SubAuthorityCode>THB-4R</SubAuthorityCode>
         <LinkID>3001410103673M</LinkID>
@@ -149,6 +261,22 @@
         <LocationMile>041K+700</LocationMile>
     </CCTV>
     <CCTV>
+        <CCTVID>CCTV-41-0020-130-001</CCTVID>
+        <SubAuthorityCode>THB-4R</SubAuthorityCode>
+        <LinkID>3000200012931G</LinkID>
+        <VideoStreamURL>https://cctv-ss01.thb.gov.tw:443/T2-130K+050</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss01.thb.gov.tw:443/T2-130K+050/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>121.858243</PositionLon>
+        <PositionLat>24.894276</PositionLat>
+        <SurveillanceDescription>台2線 130K+050</SurveillanceDescription>
+        <RoadID>300020</RoadID>
+        <RoadName>台2線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>E</RoadDirection>
+        <LocationMile>130K+050</LocationMile>
+    </CCTV>
+    <CCTV>
         <CCTVID>CCTV-44-0080-110-001</CCTVID>
         <SubAuthorityCode>THB-4R</SubAuthorityCode>
         <LinkID>3000800111196U</LinkID>
@@ -179,6 +307,38 @@
         <RoadClass>3</RoadClass>
         <RoadDirection>E</RoadDirection>
         <LocationMile>113K+280</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-56-0180-052-002</CCTVID>
+        <SubAuthorityCode>THB-5R</SubAuthorityCode>
+        <LinkID>3001800105175Q</LinkID>
+        <VideoStreamURL>https://cctv-ss06.thb.gov.tw:443/T18-52K+480</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss06.thb.gov.tw:443/T18-52K+480/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>120.65102</PositionLon>
+        <PositionLat>23.41491</PositionLat>
+        <SurveillanceDescription>台18線52K+480</SurveillanceDescription>
+        <RoadID>300180</RoadID>
+        <RoadName>台18線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>W</RoadDirection>
+        <LocationMile>52K+480</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-56-0180-060-002</CCTVID>
+        <SubAuthorityCode>THB-5R</SubAuthorityCode>
+        <LinkID>3001800006068Q</LinkID>
+        <VideoStreamURL>https://cctv-ss06.thb.gov.tw:443/T18-60K+990</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss06.thb.gov.tw:443/T18-60K+990/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>120.68916</PositionLon>
+        <PositionLat>23.46286</PositionLat>
+        <SurveillanceDescription>嘉義縣竹崎鄉嘉156線八八新舍 西向路側</SurveillanceDescription>
+        <RoadID>300180</RoadID>
+        <RoadName>台18線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>E</RoadDirection>
+        <LocationMile>60K+990</LocationMile>
     </CCTV>
     <CCTV>
         <CCTVID>CCTV-12-0610-002-001</CCTVID>
@@ -213,6 +373,22 @@
         <LocationMile>111K+650</LocationMile>
     </CCTV>
     <CCTV>
+        <CCTVID>CCTV-37-0090-398-005</CCTVID>
+        <SubAuthorityCode>THB-3R</SubAuthorityCode>
+        <LinkID>3000900139864V</LinkID>
+        <VideoStreamURL>https://cctv-ss05.thb.gov.tw:443/T9-398K+750</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss05.thb.gov.tw:443/T9-398K+750/snapshot</VideoImageURL>
+        <LocationType>1</LocationType>
+        <PositionLon>120.96536</PositionLon>
+        <PositionLat>22.52130</PositionLat>
+        <SurveillanceDescription>台9線398K+750</SurveillanceDescription>
+        <RoadID>300090</RoadID>
+        <RoadName>台9線</RoadName>
+        <RoadClass>3</RoadClass>
+        <RoadDirection>N</RoadDirection>
+        <LocationMile>398K+750</LocationMile>
+    </CCTV>
+    <CCTV>
         <CCTVID>CCTV-26-014A-032-003</CCTVID>
         <SubAuthorityCode>THB-2R</SubAuthorityCode>
         <LinkID>3001410103263M</LinkID>
@@ -229,6 +405,22 @@
         <LocationMile>32K+0</LocationMile>
     </CCTV>
     <CCTV>
+        <CCTVID>CCTV-28-0760-000-001</CCTVID>
+        <SubAuthorityCode>THB-2R</SubAuthorityCode>
+        <LinkID>6587800200000N</LinkID>
+        <VideoStreamURL>https://cctv-ss07.thb.gov.tw:443/T76-0K+150</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss07.thb.gov.tw:443/T76-0K+150/snapshot</VideoImageURL>
+        <LocationType>2</LocationType>
+        <PositionLon>120.324609</PositionLon>
+        <PositionLat>23.9379915</PositionLat>
+        <SurveillanceDescription>彰化縣芳苑鄉台76線0K+150</SurveillanceDescription>
+        <RoadID>658780N</RoadID>
+        <RoadName>芳苑交流道聯絡道</RoadName>
+        <RoadClass>6</RoadClass>
+        <RoadDirection>E</RoadDirection>
+        <LocationMile>0K+150</LocationMile>
+    </CCTV>
+    <CCTV>
         <CCTVID>CCTV-11-0610-001-007</CCTVID>
         <SubAuthorityCode>THB-1R</SubAuthorityCode>
         <LinkID>1006100100037F</LinkID>
@@ -243,6 +435,22 @@
         <RoadClass>1</RoadClass>
         <RoadDirection>N</RoadDirection>
         <LocationMile>1K+305</LocationMile>
+    </CCTV>
+    <CCTV>
+        <CCTVID>CCTV-11-0610-000-017</CCTVID>
+        <SubAuthorityCode>THB-1R</SubAuthorityCode>
+        <LinkID>6261030100000F</LinkID>
+        <VideoStreamURL>https://cctv-ss08.thb.gov.tw:443/T61-0K+482(N)</VideoStreamURL>
+        <VideoImageURL>https://cctv-ss08.thb.gov.tw:443/T61-0K+482(N)/snapshot</VideoImageURL>
+        <LocationType>6</LocationType>
+        <PositionLon>121.418704</PositionLon>
+        <PositionLat>25.177714</PositionLat>
+        <SurveillanceDescription>台61線0K+482(北上)</SurveillanceDescription>
+        <RoadID>626103F</RoadID>
+        <RoadName>沙崙路</RoadName>
+        <RoadClass>6</RoadClass>
+        <RoadDirection>NE</RoadDirection>
+        <LocationMile>0K+482</LocationMile>
     </CCTV>
     <CCTV>
         <CCTVID>CCTV-11-0610-000-001</CCTVID>

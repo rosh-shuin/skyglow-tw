@@ -23,8 +23,8 @@ WULING, KUNYANG = "s24137_121275", "s24140_121275"   # 合歡山武嶺 (日出�
 
 
 def real_xml() -> bytes:
-    """16 entries of the real THB list of 2026-11-27 (everything within 8 km of 武嶺, plus the three configured cameras
-    near 八里 and 淡水), unchanged."""
+    """29 entries of the real THB list of 2026-11-27 (everything within 8 km of 武嶺, plus every camera configured or
+    approved elsewhere), unchanged."""
     return REAL_LIST.read_bytes()
 
 
@@ -147,7 +147,7 @@ def test_newest_in_folder(tmp_path):
 
 def test_real_list_parses_and_finds_the_hehuan_cameras():
     recs = cctv.parse_list(real_xml())
-    assert len(recs) == 16 and all(r["snapshot_url"] and r["snapshot_url"].endswith("/snapshot") for r in recs)
+    assert len(recs) == 29 and all(r["snapshot_url"] and r["snapshot_url"].endswith("/snapshot") for r in recs)
     near = cctv.nearby(recs, 24.137, 121.275, 1.2)
     assert [r["id"] for r in near] == ["CCTV-26-014A-031-001", "CCTV-26-014A-032-003", "CCTV-26-014A-032-001",
                                        "CCTV-26-014A-032-002"]
@@ -370,3 +370,23 @@ def test_hand_checked_shortlist_is_published(settings):
     assert all(c.get("snapshot_url") is None and c.get("in_list") is None for c in cams if c["kind"] == "thb")
     sites = {s.id for s in settings.sites}
     assert {c["site_id"] for c in cams} <= sites
+
+
+def test_thb_stand_in_pictures_are_not_frames():
+    """A camera that is down answers with a 1024 x 1024 stand-in (seen 2026-11-29 for 鼻頭隧道口 and 福隆); discovery
+    scored those as sky. They are refused like a failed fetch."""
+    import io
+
+    from PIL import Image
+
+    def png(w, h, color):
+        b = io.BytesIO()
+        Image.new("RGB", (w, h), color).save(b, "PNG")
+        return b.getvalue()
+
+    stand_in, live = png(1024, 1024, (230, 230, 230)), png(320, 180, (120, 160, 210))
+    opener = lambda url, timeout: ("image/png", [stand_in if "down" in url else live], None)  # noqa: E731
+    assert cctv.is_placeholder(stand_in) and not cctv.is_placeholder(live)
+    with pytest.raises(ValueError, match="替代圖"):
+        cctv.fetch_image("https://x/down/snapshot", 5, opener)
+    assert cctv.fetch_image("https://x/up/snapshot", 5, opener) == live
