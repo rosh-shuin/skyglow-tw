@@ -1,0 +1,98 @@
+name: hourly
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+      timezone: "Asia/Taipei"
+  workflow_dispatch:
+
+concurrency:
+  group: skyglow-state
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  forecast:
+    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      METEOBLUE_API_KEY: ${{ secrets.METEOBLUE_API_KEY }}
+      CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
+      METEOGRAMS_URL_TEMPLATE: ${{ vars.METEOGRAMS_URL_TEMPLATE }}
+      METEOGRAMS_TOKEN: ${{ secrets.METEOGRAMS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+      - name: Restore state and ingest captured frames
+        id: pull
+        run: python -m skyglow.state pull
+      - name: Forecast
+        run: python -m skyglow.run_hourly
+      - name: Nightly learning (once a day after 03:00 Taipei time)
+        continue-on-error: true
+        run: python -m skyglow.run_nightly --if-due
+      - name: Save state
+        if: always() && steps.pull.outcome == 'success'
+        run: python -m skyglow.state push
+      - name: Keep the schedule alive
+        # In a public repository GitHub turns scheduled workflows off after 60 days without activity;
+        # the state lives in release assets, so this job never commits on its own.
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name "skyglow-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q --allow-empty -m "skyglow: keepalive (scheduled workflows stop after 60 days without activity)"
+            git push -q
+          fi
+      - name: Share the capture plan
+        run: python -m skyglow.state put "$SKYGLOW_HOME/capture_plan.json"
+      - name: Anything to capture in the next 70 minutes?
+        id: cap
+        run: python -m skyglow.capture --plan "$SKYGLOW_HOME/capture_plan.json" --check 70
+      - name: Start the capture job
+        if: steps.cap.outputs.until != ''
+        env:
+          UNTIL: ${{ steps.cap.outputs.until }}
+          REF: ${{ github.ref_name }}
+        run: gh workflow run capture.yml --ref "$REF" -f until="$UNTIL"
+      - name: Build site
+        run: |
+          python -m skyglow.state get candidates.json "$SKYGLOW_HOME/camera_candidates.json"
+          python -m skyglow.publish
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/skyglow/site_build
+
+  deploy:
+    needs: forecast
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

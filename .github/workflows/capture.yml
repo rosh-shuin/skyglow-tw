@@ -1,0 +1,47 @@
+name: capture
+
+# Started by the hourly workflow when an event window with an approved camera is coming up.
+# No database here: frames become bundles in the "skyglow-inbox" release, ingested by the next hourly run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      until:
+        description: "Capture until this Unix time"
+        required: true
+
+concurrency:
+  group: skyglow-capture-${{ inputs.until }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  capture:
+    runs-on: ${{ vars.SKYGLOW_CAPTURE_RUNNER || vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 100
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+      SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
+      UNTIL: ${{ inputs.until }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+      - name: Fetch the capture plan
+        run: python -m skyglow.state get capture_plan.json "$RUNNER_TEMP/plan.json"
+      - name: Capture
+        run: python -m skyglow.capture --plan "$RUNNER_TEMP/plan.json" --until "$UNTIL" --out "$RUNNER_TEMP/bundles"

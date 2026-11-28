@@ -1,0 +1,64 @@
+name: bootstrap
+
+# First launch on real data: check the live sources, replay archived model runs (hindcast) so the backtest has
+# history, then make the first live forecast. The hourly workflow publishes the site afterwards.
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Hindcast days to replay (ending yesterday)"
+        default: "30"
+        required: true
+      start:
+        description: "Optional first date YYYY-MM-DD (overrides days; archive starts 2026-04-02 for most models)"
+        default: ""
+        required: false
+
+concurrency:
+  group: skyglow-state
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bootstrap:
+    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 300
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+      METEOBLUE_API_KEY: ${{ secrets.METEOBLUE_API_KEY }}
+      CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
+      DAYS: ${{ inputs.days }}
+      START: ${{ inputs.start }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+      - name: Restore state
+        id: pull
+        run: python -m skyglow.state pull
+      - name: Check live data sources (fails if no forecast model is usable)
+        run: python -m skyglow.preflight
+      - name: Replay archived model runs
+        run: |
+          if [ -n "$START" ]; then python -m skyglow.backfill --start "$START"; else python -m skyglow.backfill --days "$DAYS"; fi
+      - name: First live forecast
+        run: python -m skyglow.run_hourly
+      - name: Save state
+        if: always() && steps.pull.outcome == 'success'
+        run: python -m skyglow.state push --backup

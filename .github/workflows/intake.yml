@@ -1,0 +1,73 @@
+name: intake
+
+# The web page's buttons open pre-filled issues titled "[skyglow] ...". Only issues opened by the repository
+# owner are applied. Title and body reach Python through environment variables, never through the shell.
+
+on:
+  issues:
+    types: [opened]
+
+concurrency:
+  group: skyglow-intake
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  intake:
+    if: startsWith(github.event.issue.title, '[skyglow]') && github.event.issue.author_association == 'OWNER'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_TITLE: ${{ github.event.issue.title }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      SKYGLOW_HOME: ${{ github.workspace }}/.skyglow
+      INTAKE_SUMMARY: ${{ github.workspace }}/.skyglow/intake_summary.md
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Apply
+        id: run
+        run: mkdir -p "$SKYGLOW_HOME" && python -m skyglow.intake
+      - name: Commit
+        if: steps.run.outputs.changed == 'true'
+        run: |
+          git config user.name "skyglow-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A labels config
+          git commit -q -m "skyglow: apply issue #$ISSUE_NUMBER"
+          pushed=0
+          for _ in 1 2 3; do
+            if git pull -q --rebase && git push -q; then pushed=1; break; fi
+            sleep 5
+          done
+          [ "$pushed" = 1 ] || { echo "git push failed three times" >&2; exit 1; }
+      - name: Start camera discovery
+        if: steps.run.outputs.action == 'discover'
+        env:
+          SITE: ${{ steps.run.outputs.site }}
+          AROUND: ${{ steps.run.outputs.around }}
+          RADIUS: ${{ steps.run.outputs.radius_km }}
+        run: gh workflow run discover.yml -f site="$SITE" -f around="$AROUND" -f radius_km="${RADIUS:-8}"
+      - name: Reply and close
+        if: always()
+        run: |
+          [ -f "$INTAKE_SUMMARY" ] || echo "intake failed; see the workflow log" > "$INTAKE_SUMMARY"
+          gh issue comment "$ISSUE_NUMBER" --body-file "$INTAKE_SUMMARY"
+          gh issue close "$ISSUE_NUMBER"
