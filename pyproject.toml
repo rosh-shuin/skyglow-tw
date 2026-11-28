@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skyglow-tw"
+version = "0.1.0"
+description = "Hourly 24-hour forecasts of sunset and sunrise glow, sea of clouds and night glow over cloud seas in Taiwan"
+requires-python = ">=3.11"
+dependencies = [
+  "requests>=2.31",
+  "astral>=3.2",
+  "PyYAML>=6.0",
+  "tzdata>=2024.1",
+  "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
