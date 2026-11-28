@@ -21,8 +21,17 @@ class SyntheticTransport:
     PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
            b"\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82")
 
+    OFFLINE = ("mesonet.agron.iastate.edu", "aviationweather.gov")  # no airport reports in tests unless given
+
+    def sleep(self, _seconds: float) -> None:
+        return None
+
     def get_bytes(self, url: str, params: dict | None = None) -> tuple[bytes, str]:
         self.calls.append((url, dict(params or {})))
+        if any(h in url for h in self.OFFLINE):
+            from skyglow.ingest.transport import TransportError
+
+            raise TransportError("synthetic transport has no METAR data")
         return self.PNG, "image/png"
 
     def meteoblue(self, params: dict, now: int, step_hours: int = 1) -> dict:
@@ -42,7 +51,7 @@ class SyntheticTransport:
 
     def get_json(self, url: str, params: dict):
         self.calls.append((url, dict(params)))
-        if "cwaopendata" in url or "opendata.cwa.gov.tw" in url:
+        if "cwaopendata" in url or "opendata.cwa.gov.tw" in url or any(h in url for h in self.OFFLINE):
             from skyglow.ingest.transport import TransportError
 
             raise TransportError("synthetic transport has no CWA data")

@@ -39,7 +39,7 @@ def test_import_is_idempotent(conn, tmp_path):
         "datun,SEA,2026-11-19,6,0,,,me,\n"
         "nowhere,SEA,2026-11-19,6,0,,,me,\n", encoding="utf-8")
     n, errors = reports.import_csv(conn, csv_path, SITES, 100, 1.0)
-    assert n == 2 and len(errors) == 1 and "line 4" in errors[0]
+    assert n == 2 and len(errors) == 1 and "第 4 行" in errors[0]
     n2, _ = reports.import_csv(conn, csv_path, SITES, 200, 1.0)
     assert n2 == 0
 

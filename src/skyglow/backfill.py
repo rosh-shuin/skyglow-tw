@@ -67,7 +67,7 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
         data["aq"] = fetch_archived(ctx, budget, "hc_aq", m["air_quality_api"], pipeline.site_points(s, False) + ppts,
                                     list(m["air_quality_hourly"]), [], {"cell_selection": "nearest"}, rng, init)
     except RuntimeError as exc:
-        ctx.note(f"{day}: air quality unavailable ({exc})")
+        ctx.note(f"{day}：沒有空氣品質資料（{exc}）")
     ages = {"site": round((issue - init) / 3600.0 - lag, 2)}
     n = pipeline.score(ctx, wins, lp, data, ages, origin="hindcast", calibrated=False)
     return {"date": day.isoformat(), "issue": timeutil.iso_local(issue), "run": om.run_param(init), "predictions": n}

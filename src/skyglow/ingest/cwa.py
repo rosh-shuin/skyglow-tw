@@ -430,7 +430,7 @@ def _station(o: dict, sid: str, source: str) -> dict:
     }
 
 
-def nearby_stations(stations: list[dict], site, radius_km: float = 20.0) -> dict:
+def nearby_stations(stations: list[dict], site, radius_km: float = 20.0, down_margin: float = 500.0) -> dict:
     """For a site: the nearest station, the nearest one at about site height or higher ('up'), and the nearest
     one well below it ('down', mountain sites only). Sea of clouds shows up as humid below and dry above."""
     near = []
@@ -446,10 +446,119 @@ def nearby_stations(stations: list[dict], site, radius_km: float = 20.0) -> dict
     if up:
         out["up"] = {**up[0][1], "distance_km": round(up[0][0], 2)}
     if site.elev_m >= 600:
-        down = [(d, s) for d, s in near if s["elev_m"] is not None and s["elev_m"] <= site.elev_m - 500]
+        down = [(d, s) for d, s in near if s["elev_m"] is not None and s["elev_m"] <= site.elev_m - down_margin]
         if down:
             out["down"] = {**down[0][1], "distance_km": round(down[0][0], 2)}
     return out
+
+
+def staffed_pair(stations: list[dict], site, radius_km: float = 15.0, down_margin: float = 400.0,
+                 min_gap_m: float = 200.0) -> dict:
+    """The pair of staffed stations (IDs 46xxxx) that brackets a mountain site, for the 30-day hourly history CWA
+    publishes only for them (C-B0024-001). Roles 'up_m' and 'down_m'; empty when no such pair is close enough."""
+    staffed = [s for s in stations if str(s.get("station_id", "")).startswith("46")]
+    sel = nearby_stations(staffed, site, radius_km, down_margin)
+    up, down = sel.get("up"), sel.get("down")
+    if not up or not down or (up["elev_m"] or 0) - (down["elev_m"] or 0) < min_gap_m:
+        return {}
+    return {"up_m": up, "down_m": down}
+
+
+HISTORY_DATASET = "C-B0024-001"
+FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi"
+_TIME_KEYS = ("datetime", "datatime", "obstime", "time")
+_RH_KEYS = ("relativehumidity", "humidity", "humd", "rh")
+_T_KEYS = ("airtemperature", "temperature", "temp")
+_P_KEYS = ("precipitation", "precp", "rain")
+
+
+def _pick(d: dict, keys) -> object:
+    low = {str(k).lower(): v for k, v in d.items()}
+    for k in keys:
+        if k in low:
+            return low[k]
+    return None
+
+
+def _flat(d: dict) -> dict:
+    """A record's values, with one level of nested element blocks (e.g. WeatherElements) lifted up."""
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            for k2, v2 in v.items():
+                if not isinstance(v2, (dict, list)):
+                    out.setdefault(k2, v2)
+                elif isinstance(v2, dict) and len(v2) == 1:
+                    out.setdefault(k2, next(iter(v2.values())))
+        elif not isinstance(v, list):
+            out[k] = v
+    return out
+
+
+def _val(v) -> float | None:
+    if isinstance(v, dict):
+        v = next(iter(v.values()), None)
+    n = _num(v)
+    if n is None or n <= -90:
+        return None
+    return n
+
+
+def parse_obs_history(payload, want: set[str] | None = None) -> list[dict]:
+    """Hourly rows from CWA's 30-day staffed-station history (C-B0024-001), read without assuming its exact nesting:
+    any object with a station ID sets the station for the records below it, and any object with an observation time
+    and a humidity value is a record. Values such as 'X' (instrument fault) or -99 become missing; a humidity given
+    as a fraction becomes a percentage. Returns [{"station_id", "name", "ts", "data": {"rh", "t", "precip"}}]."""
+    out: list[dict] = []
+
+    def walk(o, station: dict | None):
+        if isinstance(o, list):
+            for v in o:
+                walk(v, station)
+            return
+        if not isinstance(o, dict):
+            return
+        flat = _flat(o)
+        sid = _pick(flat, ("stationid", "station_id"))
+        if sid is not None:
+            station = {"id": str(sid).strip(), "name": _pick(flat, ("stationname",))}
+        t = _pick(flat, _TIME_KEYS)
+        rh = _val(_pick(flat, _RH_KEYS))
+        if station is not None and isinstance(t, str) and t and (want is None or station["id"] in want):
+            if rh is not None and 0 < rh <= 1.0:
+                rh *= 100.0
+            try:
+                ts = timeutil.parse_iso(t if ("+" in t[10:] or t.endswith("Z")) else f"{t[:19].replace(' ', 'T')}+08:00")
+            except ValueError:
+                ts = None
+            if ts is not None and rh is not None:
+                out.append({"station_id": station["id"], "name": station["name"], "ts": ts,
+                            "data": {"rh": rh, "t": _val(_pick(flat, _T_KEYS)), "precip": _val(_pick(flat, _P_KEYS)),
+                                     "weather": None, "vis_km": None}})
+        for v in o.values():
+            if isinstance(v, (dict, list)):
+                walk(v, station)
+
+    walk(payload, None)
+    seen, uniq = set(), []
+    for r in out:
+        k = (r["station_id"], r["ts"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(r)
+    return uniq
+
+
+def fetch_obs_history(get_json, key: str, dataset: str = HISTORY_DATASET):
+    """The history file through the data-store API, or the file API when the store does not serve it."""
+    errors = []
+    for url, params in ((api_url(dataset), {"Authorization": key, "format": "JSON"}),
+                        (f"{FILEAPI}/{dataset}", {"Authorization": key, "downloadType": "WEB", "format": "JSON"})):
+        try:
+            return get_json(url, params), url
+        except Exception as exc:
+            errors.append(f"{url.split('/')[-2]}: {type(exc).__name__}: {str(exc)[:120]}")
+    raise RuntimeError("; ".join(errors))
 
 
 ELEMENTS = {

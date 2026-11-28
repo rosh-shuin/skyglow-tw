@@ -1,0 +1,212 @@
+# 人工檢查過的鏡頭候選（2026-11-28 16:05–16:20 台北時間，在瀏覽器實際打開每支鏡頭的畫面後記錄）。
+# 「判讀與資料」頁會列出這份清單：公路局鏡頭可以勾選用途後開 issue 核准（和每日自動搜尋的候選同一個流程）；
+# YouTube 直播依其服務條款不能自動擷取，只列連結，供人工抽查、回報。
+# 距離與方位是從觀測點量到鏡頭位置（公路局清單座標），不是鏡頭朝向；朝向是看畫面推斷的。
+# 天空比例是當時畫面中天空約占多少，四捨五入到 5%。
+checked_at: "2026-11-28 16:05"
+source_list: https://thbapp.thb.gov.tw/opendata/cctv/info/cctvs.xml   # 2360 支（當天）
+cameras:
+  # ---------------- 八里左岸（日落，觀看方位 200–330°）
+  - site_id: bali_ferry
+    kind: thb
+    id: CCTV-12-0610-002-001
+    name: 台61線南下 2K+937（八里，高架橋下 P92 橋墩）
+    distance_km: 2.9
+    bearing_deg: 277
+    sky: 0.55
+    facing: 朝西南（下午 4 點的太陽在畫面右側，正是冬季日落方向）
+    view: 高架道路與大片天空
+    verdict: 推薦
+    use: [FIRE_SS]
+  - site_id: bali_ferry
+    kind: thb
+    id: CCTV-11-0610-000-001
+    name: 台61線濱海下（1）0K+250
+    distance_km: 2.9
+    bearing_deg: 325
+    sky: 0.40
+    facing: 朝西（下午 4 點的太陽在畫面上方），可見淡江大橋主塔
+    view: 匝道與天空，逆光
+    verdict: 推薦
+    use: [FIRE_SS]
+  - site_id: bali_ferry
+    kind: thb
+    id: CCTV-11-0610-001-007
+    name: 台61線 1K+305（北上）
+    distance_km: 2.3
+    bearing_deg: 307
+    sky: 0.40
+    facing: 未確定（畫面左側是水面，遠處有斜張橋，沒有逆光）
+    view: 藍天占上半部；看不到太陽那一側，但天空的雲色看得到
+    verdict: 可用
+    use: [FIRE_SS]
+  - site_id: bali_ferry
+    kind: thb
+    id: CCTV-11-0610-000-017
+    name: 台61線 0K+482（北上，淡江大橋橋面）
+    distance_km: 2.7
+    bearing_deg: 322
+    sky: 0.30
+    facing: 沿淡江大橋橋面，斜張索在畫面右側
+    view: 橋面與天空
+    verdict: 可用
+    use: [FIRE_SS]
+  - site_id: bali_ferry
+    kind: thb
+    id: CCTV-12-0610-003-002
+    name: 台61線 3K+370
+    distance_km: 3.5
+    bearing_deg: 267
+    sky: 0.15
+    facing: 未確定（左側可見港區與海）
+    view: 道路為主，天空窄
+    verdict: 備選
+    use: []
+  - site_id: bali_ferry
+    kind: stream
+    id: gNWeZsaqD98
+    name: 觀音山即時影像（交通部觀光署北觀處，YouTube）
+    url: https://www.youtube.com/watch?v=gNWeZsaqD98
+    facing: 從觀音山看淡水河口（官方縮圖）
+    view: 河口與天空
+    verdict: 推薦（人工）
+    use: []
+
+  # ---------------- 大屯山主峰（日落、雲海、琉璃光）——公路局最近的鏡頭在 6.7 km 外的淡水市區，都看不到山區
+  - site_id: datun
+    kind: stream
+    id: RttyIGHbN_w
+    name: 陽明書屋遠眺台北盆地（陽明山國家公園管理處，YouTube）
+    url: https://www.youtube.com/watch?v=RttyIGHbN_w
+    facing: 朝台北盆地，下午 4 點的太陽在畫面右上
+    view: 盆地與遠山；盆地上的雲海、夜間城市燈光、偏西的天空都在畫面內
+    verdict: 推薦（人工）
+    use: []
+  - site_id: datun
+    kind: stream
+    id: 6ghffcNt3Nw
+    name: 大屯自然公園（陽明山國家公園管理處，YouTube）
+    url: https://www.youtube.com/watch?v=6ghffcNt3Nw
+    facing: 平台與大屯山山頭
+    view: 天空約 25%；看得到山頭是否在雲裡
+    verdict: 可用（人工）
+    use: []
+  - site_id: datun
+    kind: stream
+    id: d9KuXrPCWYU
+    name: 二子坪停車場（陽明山國家公園管理處，YouTube）
+    url: https://www.youtube.com/watch?v=d9KuXrPCWYU
+    facing: 停車場與山
+    view: 天空約 25%
+    verdict: 備選（人工）
+    use: []
+
+  # ---------------- 太平雲梯（日落、雲海、琉璃光）——公路局鏡頭都在梅山、石棹的街道，看不到雲海
+  - site_id: taiping_skybridge
+    kind: stream
+    id: dY2cRNr5Buw
+    name: 太平雲梯（交通部觀光署阿里山國家風景區管理處，YouTube）
+    url: https://www.youtube.com/watch?v=dY2cRNr5Buw
+    facing: 吊橋與山谷
+    view: 官方直播；雲海出現時在吊橋下方
+    verdict: 推薦（人工）
+    use: []
+  - site_id: taiping_skybridge
+    kind: stream
+    id: j2L_559nCjc
+    name: 二延平步道 4K（阿里山國家風景區管理處，YouTube）
+    url: https://www.youtube.com/watch?v=j2L_559nCjc
+    facing: 山谷與遠方平原（官方縮圖是晚霞與雲海）
+    view: 官方直播（二延平觀測點目前停用，可當太平雲梯的參考）
+    verdict: 參考（人工）
+    use: []
+  - site_id: taiping_skybridge
+    kind: thb
+    id: CCTV-56-0180-063-001
+    name: 台18線石棹監工站
+    distance_km: 14.5
+    bearing_deg: 132
+    sky: 0.10
+    facing: 街道，左上角可見遠山與霧
+    view: 街景為主
+    verdict: 不建議
+    use: []
+
+  # ---------------- 合歡山武嶺（朝燒、日落、雲海）
+  - site_id: wuling
+    kind: thb
+    id: CCTV-26-014A-032-002
+    name: 台14甲線 32K+781（雪厚標尺）
+    distance_km: 1.0
+    bearing_deg: 59
+    sky: 0.20
+    facing: 未確定（右側可見遠方稜線）
+    view: 道路與右上方天空、遠山
+    verdict: 可用
+    use: [FIRE_SR, FIRE_SS]
+  - site_id: wuling
+    kind: thb
+    id: CCTV-44-014A-036-001
+    name: 台14甲線小風口（合歡山管理站）
+    distance_km: 2.9
+    bearing_deg: 23
+    sky: 0.20
+    facing: 未確定（右上方是開闊天空與遠方山脊）
+    view: 道路、停車場與天空
+    verdict: 可用
+    use: [FIRE_SR, FIRE_SS, SEA]
+  - site_id: wuling
+    kind: thb
+    id: CCTV-26-014A-032-003
+    name: 台14甲線 32K+0（水晶宮旁）
+    distance_km: 0.4
+    bearing_deg: 77
+    sky: 0.05
+    facing: 彎道，左側是有霧的山谷
+    view: 看得到山谷是否被雲填滿，天空很少
+    verdict: 備選
+    use: [SEA]
+  - site_id: wuling
+    kind: thb
+    id: CCTV-26-014A-031-001
+    name: 合歡山武嶺亭（目前已啟用的那支）
+    distance_km: 0.1
+    bearing_deg: 90
+    sky: 0.05
+    facing: 武嶺停車場，左上角一小塊天空
+    view: 停車場與山坡為主
+    verdict: 不建議（建議改用雪厚標尺或小風口）
+    use: []
+
+  # ---------------- 三仙台（朝燒，觀看方位 45–135°）——公路局鏡頭都沿台11線拍路面，看不到東邊海平面
+  - site_id: sanxiantai
+    kind: stream
+    id: X_fchztvqI0
+    name: 東海岸即時影像－三仙台（交通部觀光署東管處，YouTube）
+    url: https://www.youtube.com/watch?v=X_fchztvqI0
+    facing: 八拱橋與海面（官方縮圖是日出時的畫面）
+    view: 官方直播；看得到海平面上的雲
+    verdict: 推薦（人工）
+    use: []
+  - site_id: sanxiantai
+    kind: thb
+    id: CCTV-33-0110-111-003
+    name: 台11線 112K+700
+    distance_km: 3.2
+    bearing_deg: 248
+    sky: 0.35
+    facing: 沿台11線，右側加油站
+    view: 天空約三分之一，只能看整體雲量
+    verdict: 備選
+    use: []
+  - site_id: sanxiantai
+    kind: thb
+    id: CCTV-33-0110-110-003
+    name: 台11線 110K+100
+    distance_km: 2.1
+    bearing_deg: 272
+    sky: 0.25
+    facing: 沿台11線往隧道
+    view: 道路與山，天空約四分之一
+    verdict: 備選
+    use: []

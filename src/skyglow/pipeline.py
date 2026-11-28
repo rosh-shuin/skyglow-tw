@@ -52,7 +52,7 @@ class Step:
         self.ctx.steps[self.name] = {"ok": False, "s": took, "error": redact.text(f"{et.__name__}: {ev}")}
         self.ctx.conn.rollback()
         if not self.fatal:
-            self.ctx.note(f"step {self.name} failed: {et.__name__}: {ev}")
+            self.ctx.note(f"步驟 {self.name} 失敗：{et.__name__}: {ev}")
         return not self.fatal
 
 
@@ -123,14 +123,14 @@ def ensure_kind(ctx: Context, budget: om.Budget, kind: str, url: str, points: li
                                     int(m["locations_per_request"]), extra, date_range)
     except om.BudgetExceeded as exc:
         ctx.fetch_errors[kind] = redact.text(str(exc))
-        ctx.note(f"{kind}: {exc}; using cached data")
+        ctx.note(f"{kind}：{exc}；改用上一輪存下的資料")
         return last
     except om.FetchError as exc:
         ctx.fetch_errors[kind] = redact.text(str(exc))
         om.record(ctx.conn, ctx.settings.home, kind, url, models, variables, days, points, None, ctx.now, exc.weight,
                   "error", phash, init_time, str(exc)[:500])
         budget.commit(exc.weight)
-        ctx.note(f"{kind}: fetch failed ({exc}); using cached data")
+        ctx.note(f"{kind}：下載失敗（{exc}），改用上一輪存下的資料")
         return last
     try:
         om.parse(payloads, points, variables, models)
@@ -139,7 +139,7 @@ def ensure_kind(ctx: Context, budget: om.Budget, kind: str, url: str, points: li
         om.record(ctx.conn, ctx.settings.home, kind, url, models, variables, days, points, None, ctx.now, weight,
                   "error", phash, init_time, f"parse: {exc}"[:500])
         budget.commit(weight)
-        ctx.note(f"{kind}: unexpected response ({exc}); using cached data")
+        ctx.note(f"{kind}：回應格式不符（{exc}），改用上一輪存下的資料")
         return last
     fetch_id = om.record(ctx.conn, ctx.settings.home, kind, url, models, variables, days, points, payloads, ctx.now,
                          weight, "ok", phash, init_time)
@@ -154,7 +154,7 @@ def ensure_preflight(ctx: Context, force: bool = False) -> dict | None:
                             with_single_runs=False)
         bad = [m for m, v in rep["forecast"].items() if not v.get("usable")]
         if bad:
-            ctx.note(f"preflight: unusable models {bad}")
+            ctx.note(f"事前檢查：這些模式目前不能用 {bad}")
         return rep
     return preflight.latest(ctx.conn)
 
@@ -191,7 +191,7 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
         ensure_preflight(ctx, force=True)
         retry = preflight.models_in_use(ctx.conn, s)
         if retry != models:
-            ctx.note(f"retrying with models {retry}")
+            ctx.note(f"改用這些模式重試 {retry}")
             models = retry
             rows = fetch_open_meteo(ctx, budget, lp, models, True, init_time)
     if rows["site"] is not None and rows["site"]["fetched_at"] == ctx.now:
@@ -207,7 +207,7 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
         if kind == "site":
             data["models"] = [x for x in body["models"] if x in models] or body["models"]
     for model in missing_models(data.get("site") or {}, data["models"]):
-        ctx.note(f"site data: model {model} returned no cloud_cover_low values; check response key naming")
+        ctx.note(f"地點資料：模式 {model} 沒有回傳 cloud_cover_low，請檢查回應欄位名稱")
     t0 = time.perf_counter()
     data["meteoblue"], data["meteoblue_age"] = ingest_meteoblue(ctx)
     ctx.background["meteoblue"] = {"ok": True, "s": round(time.perf_counter() - t0, 3)}
@@ -219,7 +219,7 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
         wrf = None
         ctx.background["cwa_wrf"] = {"ok": False, "s": round(time.perf_counter() - t0, 3),
                                 "error": redact.text(f"{type(exc).__name__}: {exc}")[:200]}
-        ctx.note(f"cwa_wrf: {type(exc).__name__}: {str(exc)[:200]}")
+        ctx.note(f"氣象署 WRF：{type(exc).__name__}: {str(exc)[:200]}")
     if wrf:
         model_id, (wsites, wpaths), age = wrf
         for key, series in wsites.items():
@@ -236,7 +236,7 @@ def ingest(ctx: Context, lp: dict[str, list[dict]]) -> tuple[dict, dict]:
         data["cwa"] = {}
         ctx.background["cwa_api"] = {"ok": False, "s": round(time.perf_counter() - t0, 3),
                                 "error": redact.text(f"{type(exc).__name__}: {exc}")[:200]}
-        ctx.note(f"cwa api: {type(exc).__name__}: {str(exc)[:200]}")
+        ctx.note(f"氣象署 API：{type(exc).__name__}: {str(exc)[:200]}")
     ctx.conn.commit()
     return data, ages
 
@@ -320,11 +320,13 @@ def ensure_cwa(ctx: Context) -> dict:
             for st in cwa.parse_stations(ctx.transport.get_json(cwa.api_url(ds), {"Authorization": key, "format": "JSON"}), ds):
                 stations.setdefault(st["station_id"], st)
         except Exception as exc:
-            ctx.note(f"cwa {ds}: {type(exc).__name__}: {str(exc)[:160]}")
+            ctx.note(f"氣象署 {ds}：{type(exc).__name__}: {str(exc)[:160]}")
     picked: dict = {}
     for site in s.active_sites:
         sel = cwa.nearby_stations(list(stations.values()), site, float(cfg.get("station_radius_km", 20)))
         out["obs"][site.id] = {role: {**st["data"], "ts": st["ts"], "station_id": st["station_id"]} for role, st in sel.items()}
+        # a staffed pair too, for labelling past cloud-sea hours from CWA's 30-day hourly history (C-B0024-001)
+        sel = {**sel, **cwa.staffed_pair(list(stations.values()), site, float(cfg.get("staffed_radius_km", 15)))}
         picked[site.id] = {role: {"id": st["station_id"], "name": st["name"], "elev_m": st["elev_m"],
                                   "distance_km": st["distance_km"], "ts": st["ts"], **st["data"]} for role, st in sel.items()}
         for st in sel.values():
@@ -375,7 +377,7 @@ def township_forecasts(ctx: Context, cwa, cfg: dict, key: str) -> tuple[dict, di
                 cache[ds] = cwa.parse_township(ctx.transport.get_json(cwa.api_url(ds), {"Authorization": key, "format": "JSON"}))
             except Exception as exc:
                 cache[ds] = exc
-                ctx.note(f"cwa {ds}: {type(exc).__name__}: {str(exc)[:160]}")
+                ctx.note(f"氣象署 {ds}：{type(exc).__name__}: {str(exc)[:160]}")
         towns = cache[ds]
         if isinstance(towns, Exception):
             errors[site.id] = f"{ds}: {type(towns).__name__}"
@@ -384,7 +386,7 @@ def township_forecasts(ctx: Context, cwa, cfg: dict, key: str) -> tuple[dict, di
         if k is None:
             seen = sorted({cwa.norm_name(c) for c, _ in towns})[:3]
             errors[site.id] = f"{ds} has no {county}{want.get('town')} (it lists {'、'.join(seen) or 'nothing'})"
-            ctx.note(f"cwa township: {errors[site.id]}")
+            ctx.note(f"氣象署鄉鎮預報：{errors[site.id]}")
             continue
         d = towns[k]
         dist = (round(haversine_km(site.lat, site.lon, d["lat"], d["lon"]), 1)
@@ -426,13 +428,13 @@ def ingest_meteoblue(ctx: Context) -> tuple[dict, dict]:
             except Exception as exc:
                 om.record(ctx.conn, s.home, "meteoblue", mb.url(cfg), ["meteoblue"], list(cfg["packages"]), 7,
                           [mb.point(site)], None, ctx.now, 0.0, "error", site.id, None, str(exc)[:300])
-                ctx.note(f"meteoblue {site.id}: {exc}")
+                ctx.note(f"meteoblue {site.id}：{exc}")
         if last is not None:
             try:
                 out[site.key], _ = mb.parse(om.load_body(last["path"], s.home)["payloads"][0])
                 ages[site.key] = round((ctx.now - last["fetched_at"]) / 3600.0, 2)
             except Exception as exc:
-                ctx.note(f"meteoblue {site.id}: stored response unreadable ({exc})")
+                ctx.note(f"meteoblue {site.id}：存下的回應無法讀取（{exc}）")
     return out, ages
 
 
@@ -455,14 +457,14 @@ def score(ctx: Context, wins, lp: dict, data: dict, ages: dict, origin: str = "l
     age = ages.get("site")
     stale = age is not None and age > float(s.models["max_data_age_hours"])
     if stale:
-        ctx.note(f"site data is {age:.1f} h old")
+        ctx.note(f"地點資料是 {age:.1f} 小時前的")
     cwa_data = data.get("cwa") or {}
     obs_lead = float(((s.models.get("providers") or {}).get("cwa") or {}).get("obs_max_lead_hours", 3))
     n = 0
     for w in wins:
         r = physics.score_window(w, s, data, lp, params)
         if r is None:
-            ctx.note(f"{w.window_id}: no usable model data")
+            ctx.note(f"{w.window_id}：沒有可用的模式資料")
             continue
         aux_vals = None
         if cwa_data:
@@ -491,6 +493,62 @@ def score(ctx: Context, wins, lp: dict, data: dict, ages: dict, origin: str = "l
         n += 1
     ctx.conn.commit()
     return n
+
+
+def cwa_history(ctx: Context) -> dict | None:
+    """Once a day: CWA's 30-day hourly history of the staffed stations that bracket a site (C-B0024-001), stored as
+    observations so past cloud-sea and glaze hours can be labelled. Needs the CWA key; failures only leave a note."""
+    import os
+
+    from .ingest import cwa
+
+    s = ctx.settings
+    cfg = (s.models.get("providers") or {}).get("cwa") or {}
+    key = os.environ.get(cfg.get("api_key_env", "CWA_API_KEY"), "").strip()
+    if not cfg or not key or not cfg.get("history_dataset", cwa.HISTORY_DATASET):
+        return None
+    last = db.loads(db.get_meta(ctx.conn, "cwa_hist_status", "") or "null") or {}
+    if ctx.now - int(last.get("tried_at") or 0) < 20 * 3600:
+        return None
+    picks = (db.loads(db.get_meta(ctx.conn, "cwa_obs_status", "") or "null") or {}).get("sites") or {}
+    want = {roles[r]["id"] for roles in picks.values() for r in ("up_m", "down_m") if roles.get(r)}
+    status: dict = {"tried_at": ctx.now, "stations": sorted(want)}
+    if not want:
+        status["note"] = "no site has a staffed station pair"
+        db.set_meta(ctx.conn, "cwa_hist_status", db.dumps({**last, **status}))
+        return status
+    try:
+        payload, url = cwa.fetch_obs_history(ctx.transport.get_json, key, cfg.get("history_dataset", cwa.HISTORY_DATASET))
+        rows = cwa.parse_obs_history(payload, want)
+        for r in rows:
+            ctx.conn.execute("INSERT OR REPLACE INTO obs(station_id, ts, source, data) VALUES (?,?,?,?)",
+                             (r["station_id"], r["ts"], cwa.HISTORY_DATASET, db.dumps(r["data"])))
+        status.update(ok=True, url=url.split("?")[0], rows=len(rows), fetched_at=ctx.now,
+                      first=min((r["ts"] for r in rows), default=None), last=max((r["ts"] for r in rows), default=None),
+                      by_station={sid: sum(1 for r in rows if r["station_id"] == sid) for sid in sorted(want)})
+        if not rows:
+            status["note"] = "the file had no hourly rows for these stations"
+    except Exception as exc:
+        status.update(ok=False, error=redact.text(f"{type(exc).__name__}: {exc}")[:300])
+        ctx.note(f"氣象署歷史資料：{status['error'][:160]}")
+    keep = {k: last[k] for k in ("fetched_at", "rows", "first", "last") if k in last and not status.get("ok")}
+    db.set_meta(ctx.conn, "cwa_hist_status", db.dumps({**keep, **status}))
+    ctx.conn.commit()
+    return status
+
+
+def obs_labels(ctx: Context) -> dict:
+    """Labels from real observations: METAR for sunrise/sunset windows, station pairs for cloud sea and glaze."""
+    from .label import conditions
+
+    hist = cwa_history(ctx)
+    days = 31.0 if hist and hist.get("ok") else 3.0
+    st = conditions.update(ctx.conn, ctx.settings, ctx.transport, ctx.now, station_days=days)
+    for k in ("metar", "station"):
+        if (st.get(k) or {}).get("error"):
+            ctx.note(f"觀測標註（{k}）：{st[k]['error'][:160]}")
+    ctx.new_labels += int((st.get("metar") or {}).get("labeled") or 0) + int((st.get("station") or {}).get("labeled") or 0)
+    return st
 
 
 def label(ctx: Context) -> int:
@@ -532,10 +590,17 @@ def hourly(ctx: Context) -> Context:
         ctx.refs = references.refresh(s, ctx.transport, ctx.notes)
     with Step(ctx, "label", fatal=False):
         label(ctx)
+    with Step(ctx, "obs_labels", fatal=False):
+        obs_labels(ctx)
     with Step(ctx, "evaluate", fatal=False):
         if ctx.new_labels:
             backtest.online_update(conn, s, now, ctx.notes)
         backtest.rollup(conn, s, now)
+        backtest.condition_bins(conn, s, now)
+        backtest.aux_summary(conn, s, now)
+        if ctx.new_labels or db.get_meta(conn, "baselines") is None:
+            backtest.baselines(conn, s, now)
+            physics.compare_shadows(conn, s, now)
     with Step(ctx, "export"):
         publish.export(conn, s, now, ctx.notes, ctx.refs)
     return ctx
@@ -553,6 +618,8 @@ def nightly(ctx: Context) -> Context:
             db.set_meta(conn, "cameras_refresh", db.dumps(cammod.refresh(s, cammod.transport_opener(ctx.transport))))
     with Step(ctx, "label", fatal=False):
         label(ctx)  # import today's reports first, so the judges learn from them tonight
+    with Step(ctx, "obs_labels", fatal=False):
+        obs_labels(ctx)
     with Step(ctx, "judges", fatal=False):
         judges.fit_all(conn, s, now)
         ctx.new_labels += judges.label_windows(conn, s, now, days=float(s.scoring["labels"].get("relabel_days", 30)))
@@ -567,6 +634,8 @@ def nightly(ctx: Context) -> Context:
         physics.learn(conn, s, now, ctx.notes)
     with Step(ctx, "metrics", fatal=False):
         backtest.rollup(conn, s, now)
+        backtest.condition_bins(conn, s, now)
+        backtest.aux_summary(conn, s, now)
     with Step(ctx, "baselines", fatal=False):
         backtest.baselines(conn, s, now)
     with Step(ctx, "positive_only", fatal=False):
@@ -575,7 +644,7 @@ def nightly(ctx: Context) -> Context:
         d = backtest.drift(conn, s, now)
         for ph, v in d.items():
             if v["alert"]:
-                ctx.note(f"{ph}: score distribution drift PSI={v['psi']:.2f}")
+                ctx.note(f"{ph}：分數分布偏移 PSI={v['psi']:.2f}")
     with Step(ctx, "review", fatal=False):
         backtest.review_queue(conn, s, now)
     with Step(ctx, "prune", fatal=False):

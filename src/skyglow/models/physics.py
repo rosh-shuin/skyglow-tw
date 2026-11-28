@@ -288,8 +288,28 @@ def learn(conn, settings, now: int, notes: list[str]) -> str | None:
         new["peak_resid_p10_min"] = quantile(resid, 0.1)
         new["peak_resid_p90_min"] = quantile(resid, 0.9)
         new["peak_events"] = len(deltas)
-        notes.append(f"peak offset updated from {len(deltas)} events: {new['peak_offset_deg']:.2f} deg")
+        notes.append(f"最紅時刻的太陽高度偏移依 {len(deltas)} 次事件更新為 {new['peak_offset_deg']:.2f}°")
 
+    per_window, scored, n_windows = scored_windows(conn, settings, now, allowed)
+    if n_windows >= ecfg["weight_min_windows"] and per_window:
+        briers, counts = paired_briers(per_window, int(ecfg["weight_min_windows"]))
+        if briers:
+            bmin = min(briers.values())
+            raw = {m: math.exp(-(b - bmin) / float(ecfg["weight_tau"])) for m, b in briers.items()}
+            mean = sum(raw.values()) / len(raw)
+            new["model_weights"] = {**params.get("model_weights", {}), **{m: v / mean for m, v in raw.items()}}
+            new["model_brier"] = briers
+            new["model_windows"] = counts
+            notes.append(f"模式權重依 {n_windows} 個事件窗更新")
+    return _finish_learn(conn, settings, now, notes, params, new, scored, champ["model_version"])
+
+
+def scored_windows(conn, settings, now: int, allowed: list[str]):
+    """Labelled windows of the last `ensemble.weight_days`, each with its last forecast before the window: the
+    per-member squared errors (for member weights) and what the background-member comparison needs."""
+    from ..verify import backtest
+
+    ecfg = settings.scoring["ensemble"]
     cutoff = now - int(ecfg["weight_days"] * 86400)
     fam_of = registry.family_of(settings)
     cals = {f: Calibrator(registry.champion(conn, f)) for f in registry.FAMILIES}
@@ -321,17 +341,34 @@ def learn(conn, settings, now: int, notes: list[str]) -> str | None:
         per_window.append(errs)
         scored.append((base_row, {s["model"]: s["score"] for s in snaps if s["score"] is not None},
                        int(lab["occurred"]), cal))
-    if n_windows >= ecfg["weight_min_windows"] and per_window:
-        briers, counts = paired_briers(per_window, int(ecfg["weight_min_windows"]))
-        if briers:
-            bmin = min(briers.values())
-            raw = {m: math.exp(-(b - bmin) / float(ecfg["weight_tau"])) for m, b in briers.items()}
-            mean = sum(raw.values()) / len(raw)
-            new["model_weights"] = {**params.get("model_weights", {}), **{m: v / mean for m, v in raw.items()}}
-            new["model_brier"] = briers
-            new["model_windows"] = counts
-            notes.append(f"model weights updated from {n_windows} windows")
+    return per_window, scored, n_windows
 
+
+def compare_shadows(conn, settings, now: int) -> dict:
+    """The background-member comparison on the labels so far, without changing what counts in the score (only the
+    nightly run does that). Kept in meta `shadow_eval` for the pages."""
+    from ..verify import backtest
+
+    shadows = shadow_members(settings)
+    if not shadows:
+        return {}
+    allowed, _ = backtest.allowed_sources(conn, settings.scoring["calibration"])
+    params = registry.physics_params(conn)
+    _, scored, _ = scored_windows(conn, settings, now, allowed)
+    ecfg = settings.scoring["ensemble"]
+    res = evaluate_shadows(scored, shadows, model_weights(settings, params), params.get("shadow") or {},
+                           int(ecfg.get("shadow_min_windows", 30)), int(settings.scoring["calibration"]["bootstrap"]), now)
+    for m, st in res.items():  # only nightly decides; this run reports the comparison
+        st["active"] = bool(((params.get("shadow") or {}).get(m) or {}).get("active"))
+    db.set_meta(conn, "shadow_eval", db.dumps(res))
+    conn.commit()
+    return res
+
+
+def _finish_learn(conn, settings, now: int, notes: list[str], params: dict, new: dict, scored: list,
+                  parent: str) -> str | None:
+    sc = settings.scoring
+    ecfg = sc["ensemble"]
     shadows = shadow_members(settings)
     if shadows:
         new["shadow"] = evaluate_shadows(scored, shadows, model_weights(settings, new), new.get("shadow") or {},
@@ -340,8 +377,8 @@ def learn(conn, settings, now: int, notes: list[str]) -> str | None:
         db.set_meta(conn, "shadow_eval", db.dumps(new["shadow"]))
         for m, st in new["shadow"].items():
             if st["active"] != bool(((params.get("shadow") or {}).get(m) or {}).get("active")):
-                notes.append(f"background member {m} {'now counts in' if st['active'] else 'removed from'} the score "
-                             f"(Brier change {st.get('diff_mean')}, n={st['n']})")
+                notes.append(f"背景成員 {m} {'開始計入' if st['active'] else '移出'}分數"
+                             f"（Brier 變化 {st.get('diff_mean')}，n={st['n']}）")
     changed = abs(new.get("peak_offset_deg", 0) - params.get("peak_offset_deg", 0)) > 0.01 or any(
         abs(new.get("model_weights", {}).get(k, 1.0) - params.get("model_weights", {}).get(k, 1.0)) > 0.01
         for k in set(new.get("model_weights", {})) | set(params.get("model_weights", {}))) or any(
@@ -350,8 +387,7 @@ def learn(conn, settings, now: int, notes: list[str]) -> str | None:
     if not changed:
         return None
     version = f"physics-{timeutil.stamp(now)}"
-    registry.register(conn, version, registry.PHYSICS, "physics", new, now, status="champion",
-                      parent=champ["model_version"])
+    registry.register(conn, version, registry.PHYSICS, "physics", new, now, status="champion", parent=parent)
     registry.promote(conn, registry.PHYSICS, version, now)
     conn.commit()
     return version

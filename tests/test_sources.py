@@ -70,7 +70,7 @@ def test_hourly_recovers_when_model_is_withdrawn(settings, conn):
     t = RejectingTransport("dwd_icon_seamless")
     ctx = hourly(settings, conn, t, "2026-11-18T12:17:00+08:00")
     assert all(v["ok"] for v in ctx.steps.values()), ctx.steps
-    assert any("retrying with models" in n for n in ctx.notes), ctx.notes
+    assert any("改用這些模式重試" in n for n in ctx.notes), ctx.notes
     issue = timeutil.parse_iso("2026-11-18T12:17:00+08:00")
     models = {r[0] for r in conn.execute("SELECT DISTINCT model FROM feature_snapshot WHERE issue_time=?", (issue,))}
     assert models == {"ecmwf_ifs025", "ncep_gfs_seamless"}
@@ -116,7 +116,11 @@ def test_meteoblue_parse_and_member(settings, conn, monkeypatch):
                                           JOIN event_window w ON w.window_id=f.window_id WHERE f.model='meteoblue'""")}
     assert phen <= {"FIRE_SS", "FIRE_SR"}
     f = json.loads((settings.home / "export" / "forecast.json").read_text(encoding="utf-8"))
-    assert f["sources"]["meteoblue"] is True
+    # meteoblue is a background member: kept and compared, but not part of the published score or member list
+    assert f["sources"]["meteoblue"] is False and "meteoblue" in f["sources"]["background"]
+    fire_items = [it for s in f["sites"] for it in s.get("fire", [])]
+    assert fire_items and all("meteoblue" not in it["members"] for it in fire_items)
+    assert any("meteoblue" in it.get("background", []) for it in fire_items)
     hourly(settings, conn, t, "2026-11-18T10:17:00+08:00")
     assert len([1 for u, _ in t.calls if "meteoblue" in u]) == len(mb_calls)
     fetched = [r[0] for r in conn.execute("SELECT points_hash FROM nwp_run WHERE kind='meteoblue' ORDER BY fetch_id")]

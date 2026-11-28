@@ -115,6 +115,9 @@ providers:
       新北市: F-D0047-069
     township_refresh_hours: 6
     station_radius_km: 20
+    # 30 天逐時歷史只有署屬有人站（站號 46 開頭）；每天抓一次，用來標註過去的雲海、琉璃光時段
+    history_dataset: C-B0024-001
+    staffed_radius_km: 15
     obs_max_lead_hours: 3
     townships:                   # 觀測點所屬鄉鎮；預報代表點是鄉鎮公所，山上的觀測點可能差很遠（網頁會顯示距離）
       bali_ferry: {county: 新北市, town: 八里區}

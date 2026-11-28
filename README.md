@@ -2,6 +2,10 @@
 
 每小時第 17 分（台北時間）由 GitHub Actions 的雲端 runner（`ubuntu-latest`）執行：從 Release 資產取回上一小時的資料庫 → 檢查資料來源（preflight）→ 抓 Open-Meteo 三個全球模式（ECMWF IFS 0.25°、NOAA GFS、DWD ICON）與 CAMS 氣溶膠 → 建立未來 24 小時的事件窗 → 每個模式各算一次物理分數 → 合成指數、峰值時刻與信心 → 把當下用到的特徵原封存檔 → 有標註就以「有沒有發生」回測並學習 → 存回資料庫 → 輸出網頁並部署到同一個 repo 的 GitHub Pages。氣象署 WRF 3 km、氣象署測站與鄉鎮預報、meteoblue 雲量都以**背景資料**接進來：每小時照算、照存，但要等回測證明加進去會讓分數變好，才會影響公開的預測（見〈背景資料〉）。
 
+網頁分成兩頁：**預報頁**（`index.html`：24 小時天色色票、最值得去的時段、各觀測點細節、近 30 天預報與實際觀測、準不準）與**判讀與資料頁**（`ops.html`：系統狀態、實際觀測標註、準確度細節、模型與校準、背景資料、鏡頭、抽查）。兩頁的每個數字都來自 `data/*.json`，由每小時的 job 從資料庫算出，頁面裡沒有寫死的示範數字。
+
+「有沒有發生」除了人工回報與鏡頭判讀，也用公開的**實際觀測**判斷條件有沒有出現：日出日落用附近機場的 METAR，雲海與琉璃光用氣象署上下兩個測站（見〈實際觀測標註〉）。新版第一次執行就回填過去 60 天的機場觀測，所以準確度、背景成員比較、基準比較從第一天就有實際數字。
+
 影像判讀器的抽查、鏡頭的尋找與核准、背景資料的狀態都在網頁上操作；網頁是靜態的，按鈕會開一個 GitHub issue，由 `intake` workflow 寫回 repo（只接受 repo 擁有者開的 issue）。道路鏡頭的影像**不公開**：沒有設定 `SKYGLOW_VIEW_KEY` 時任何地方都不存影像，只存數值特徵；設定後只存加密縮圖，在你的瀏覽器裡輸入密碼才解得開（見〈影像保存與隱私〉）。
 
 第一次上線就用真實資料：正式程式路徑只有真的 HTTP 連線，沒有任何切換成假資料的開關；上線前跑 `probe`（各資料來源在 GitHub runner 上連不連得到）與 `bootstrap`（preflight → 用 Open-Meteo Single Runs API 把過去幾十天「當時已發布的模式預報」重播一遍），讓驗證與基準比較第一天就有東西可看（前提是那些日子有標註，見〈回測：有沒有發生〉）。
@@ -33,7 +37,12 @@
 | API 金鑰遮蔽：錯誤訊息、資料庫副本、網頁檔案上線前檢查 | 已實作 | `redact.py` |
 | 氣象署 WRF 3 km（雲量、濕度剖面、光路格點）當背景模式成員 | 已實作；變數清單未用真檔確認 | `ingest/cwa.py` |
 | 氣象署自動站觀測、鄉鎮預報當校準的背景特徵 | 已實作；JSON 結構未用真金鑰確認 | `ingest/cwa.py`、`features/background.py` |
-| METAR、Himawari、探空即時修正與成分驗證 | 未實作（階段 2） | — |
+| 實際觀測標註：機場 METAR（日出日落）、氣象署上下兩站（雲海、琉璃光）、署屬有人站 30 天逐時歷史（C-B0024-001） | METAR 已用 2026-11-28 從 IEM 抓的真實報文驗證（見下方「第一次實測」）；C-B0024-001 要金鑰，取得網址與巢狀結構要在 GitHub 上第一次執行時確認（判讀與資料頁會顯示結果或錯誤） | `ingest/metar.py`、`label/conditions.py`、`ingest/cwa.py` |
+| 指數分級比對（指數 ≥60／30–60／<30 時條件出現的比例、AUC）、背景特徵直接比對、校準樣本進度 | 已實作 | `verify/backtest.py` |
+| 網頁：預報頁（扁平色票風）與判讀與資料頁分開 | 已實作 | `site/index.html`、`site/app.js`、`site/ops.html`、`site/ops.js`、`site/style.css` |
+| 鏡頭：每天 12:07 自動搜尋觀測點附近的公路局鏡頭、實際抓一張測試，列成清單勾選核准 | 已實作 | `discover.yml`、`cameras.py`、判讀與資料頁「鏡頭」 |
+| 鏡頭：人工逐支打開畫面檢查過的候選清單（公路局 13 支、官方 YouTube 直播 6 支），在判讀與資料頁勾選核准 | 已實作；2026-11-28 檢查 | `config/camera_shortlist.yaml` |
+| Himawari、探空即時修正與成分驗證 | 未實作（階段 2） | — |
 | 衛星判讀雲海（Himawari）、DEM 地平線、VIIRS 燈光指數、LightGBM | 未實作（階段 2–3） | 目前燈光指數與地平線仰角是設定檔裡的假設值 |
 
 ## 雲端部署（GitHub Actions）
@@ -74,7 +83,7 @@
 | `hourly.yml` | 每小時 :17、手動 | 上面七步 |
 | `capture.yml` | `hourly` 派發 | 依各鏡頭間隔擷取到事件窗結束；每 15 分鐘把特徵（有密碼時加上加密縮圖）上傳到 `skyglow-inbox` |
 | `intake.yml` | 開 issue，標題以 `[skyglow]` 開頭，**只接受 repo 擁有者** | 抽查結果寫進 `labels/reports.csv`、鏡頭核准／移除寫進 `config/cameras_approved.json`（commit），或派發 `discover`；完成後留言並關閉 issue |
-| `discover.yml` | `intake` 派發、手動 | 找地點附近的公路局鏡頭，候選清單上傳成 Release 資產，下一小時出現在網頁 |
+| `discover.yml` | 每天 12:07（`timezone: Asia/Taipei`）、`intake` 派發、手動；`hourly` 在白天發現還沒有候選清單時也會派發一次 | 找各觀測點方圓 15 km 的公路局鏡頭（不到 3 支就列最近的 3 支，最遠 40 km），每支實際抓一張判斷畫面與天空，候選清單上傳成 Release 資產，接著派發 `hourly` 讓清單出現在判讀與資料頁 |
 | `probe.yml` | 手動 | 資料來源連線測試 |
 | `nightly.yml` | 手動 | 立刻跑一次每晚學習並備份（平常已併在每小時 job 裡） |
 | `bootstrap.yml` | 手動 | 上線前檢查 → 第一次預測 → 歷史重播 |
@@ -146,7 +155,7 @@ skyglow-tw/
 │  └─ cameras_approved.json  網頁核准的鏡頭（由 intake 寫入；第一次核准時才出現）
 ├─ labels/
 │  └─ reports.csv          人工回報（網頁抽查也寫到這裡）
-├─ site/                   公開網頁（index.html、app.js、ops.js、style.css）
+├─ site/                   公開網頁：預報頁（index.html、app.js）、判讀與資料頁（ops.html、ops.js）、共用 style.css
 ├─ src/skyglow/
 │  ├─ settings.py          讀設定、地點資料類別
 │  ├─ db.py                SQLite 綱要、欄位遷移與工具
@@ -166,7 +175,8 @@ skyglow-tw/
 │  │  ├─ transport.py      HTTP（重試、429、Retry-After）
 │  │  ├─ openmeteo.py      參數、加權計次、分批、解析、run 時間、原始回應存檔
 │  │  ├─ meteoblue.py      meteoblue packages API 參數與解析、頁面連結
-│  │  ├─ cwa.py            氣象署 WRF（GRIB2，eccodes）、測站觀測、鄉鎮預報
+│  │  ├─ cwa.py            氣象署 WRF（GRIB2，eccodes）、測站觀測、鄉鎮預報、有人站 30 天逐時歷史
+│  │  ├─ metar.py          機場 METAR：IEM 存檔與 AWC 備援、報文解析、依觀測點高度分雲層
 │  │  ├─ references.py     meteoblue／meteograms 對照圖下載
 │  │  ├─ cctv.py           公路局鏡頭清單解析、距離篩選、快照與 MJPEG 第一幀
 │  │  ├─ frames.py         擷取計畫、事件窗內擷取（本機寫資料庫，雲端寫成上傳檔）
@@ -186,6 +196,7 @@ skyglow-tw/
 │  │  └─ registry.py       冠軍／挑戰者／退役版本
 │  ├─ label/
 │  │  ├─ reports.py        匯入 reports.csv
+│  │  ├─ conditions.py     實際觀測標註：METAR（日出日落）、上下兩站（雲海、琉璃光）
 │  │  ├─ fire_color.py     Hasler–Süsstrunk 色彩度與暖色像素比例（火燒雲）
 │  │  ├─ image_features.py 天空區與地面區的亮度、對比、飽和度、白色比例、邊緣密度
 │  │  ├─ judges.py         每支鏡頭的基準、規則判讀、學習型判讀（交叉驗證）
@@ -201,7 +212,7 @@ skyglow-tw/
 │  ├─ run_hourly.py
 │  ├─ run_nightly.py       --if-due：每天一次，給每小時 job 呼叫
 │  └─ capture.py           擷取入口：--check 看要不要派發、--until 擷取到事件窗結束
-├─ tests/                  99 個離線測試；synthetic.py 是只給測試用的假 API
+├─ tests/                  118 個離線測試；synthetic.py 是只給測試用的假 API
 ├─ pyproject.toml
 ├─ requirements.txt
 └─ requirements-dev.txt
@@ -273,8 +284,9 @@ flowchart LR
 4. 每個事件窗、每個模式（含 meteoblue、氣象署 WRF 背景成員）各算一次物理分數與特徵，寫入 `feature_snapshot`；只用已啟用的成員合成，寫入 `prediction`（`origin='live'`）。背景特徵（鄉鎮預報、測站）另存 `aux_feature`。
 5. 寫出攝影機擷取計畫 `capture_plan.json`；更新對照圖。
 6. 匯入 `reports.csv`；對結束 30 分鐘以上、有影像的事件窗做影像判讀（火燒雲、雲海、琉璃光）。
-7. 有新標註時，已校準的模型做一次小步長線上更新；更新近 30 天滾動指標（即時與歷史重播分開）。
-8. 輸出 `forecast.json`、`metrics.json`、`sites.json`；寫心跳。
+7. 實際觀測標註（`obs_labels`，失敗不擋後續）：太陽事件結束 45 分鐘後抓附近機場的 METAR；結束的雲海／琉璃光時段用上下兩站的觀測；每天一次抓署屬有人站的 30 天逐時歷史（見〈實際觀測標註〉）。
+8. 有新標註時，已校準的模型做一次小步長線上更新；更新近 30 天滾動指標（即時與歷史重播分開）、指數分級比對、背景特徵比對；有新標註時另外重算基準比較與背景成員比較（只報告，納不納入仍由每晚判定）。
+9. 輸出 `forecast.json`（含近 30 天紀錄與準確度）、`metrics.json`、`sites.json`；寫心跳。
 
 每晚（雲端：每小時 job 在台北 03:00–06:00 之間第一次執行時；本機：`run_nightly`）：`backfill --days 30` 補缺口（額度不夠就下次續補，失敗不擋後續步驟）→ 更新公路局鏡頭清單 → 匯入標註 → 重訓影像判讀器並重判近 30 天 → 產生抽查頁 → 回退檢查 → 重訓挑戰者（含加入背景特徵的版本）並評估是否升級 → 更新 Δ 與模式權重、評估背景成員 → 滾動指標 → 基準比較 → 只有正例的百分位 → PSI 漂移（只看即時預測） → 主動學習清單 → 清理舊資料（模式原始回應 30 天、縮圖與測站觀測 14 天）→ 備份 → 輸出。
 
@@ -308,6 +320,8 @@ flowchart LR
 | 雲海影像判讀 | `webcam_sea` | 同上 | 規則門檻是假設值，見〈影像來源與自動判讀〉 |
 | 琉璃光影像判讀 | `webcam_glaze` | 同上 | 同上 |
 | 照片 EXIF | `exif`（`positive_only=1`） | 只進「只有正例的百分位」 | 不進校準、不進 Δ 學習：拍攝時間中位數不等於最紅時刻 |
+| 機場 METAR | `obs_metar`（`quality` 0.5） | 驗證、比對；不進火燒雲校準 | 見〈實際觀測標註〉 |
+| 氣象署上下兩站 | `obs_station`（`quality` 0.5） | 驗證、比對、雲海／琉璃光校準 | 見〈實際觀測標註〉 |
 | Himawari 衛星 | — | 雲海（低雲層存在與範圍） | 提案 |
 
 歷史重播的限制：
@@ -315,6 +329,44 @@ flowchart LR
 - 模式資料沒有偷看：只用 `run` 初始化時刻 ≤ 發布時刻 − 8 小時的 run。8 小時是保守假設；Open-Meteo 文件明講 `run` 是初始化時刻，不是公開時刻。
 - 氣溶膠沒有單一 run 的存檔：重播時用 Air Quality API 的連續時間序列，對「通透」成分是輕微的事後資料。
 - 只有指數、沒有機率；有人工標註的日子才會進入校準。只有照片的日子只進「只有正例」評估。
+
+## 實際觀測標註
+
+目的：不用等人工回報，就能用公開的實際觀測檢查「預報的條件有沒有出現」。每一筆都寫進 `label`，`quality` 0.5（人工回報 1.0），排序在人工回報與已驗證的鏡頭判讀之後（同一窗有多種標註時，用排序最前的那一種）。
+
+| 現象 | 來源 | 條件符合的定義 | 用在哪 |
+|---|---|---|---|
+| 日落火燒雲、朝燒 | 附近機場的 METAR：Iowa Environmental Mesonet 全球存檔（`/cgi-bin/request/asos.py`，每站一次請求；忙碌時回 503，等 5 秒重試一次），抓不到時改用 NOAA Aviation Weather Center API（只有近 15 天） | 太陽事件前後 45 分鐘內最接近的一筆：雲底在離地 6500 呎以上、且高出觀測點 300 m 以上的雲 3/8–7/8（SCT–BKN），觀測點高度的雲不超過 4/8，沒有降水（海邊的觀測點另外不能有霧）。雲底換算成海拔用 IEM 回傳的機場標高；低於山頂 200 m 的雲層記為「腳下雲層」，不算遮擋 | 驗證、指數分級比對、基準比較；每晚的模式權重與背景成員判定也會用（比的是哪個模式把雲況預報得準）；**不拿來校準火燒雲的機率**（只看得到雲況，看不到燒得紅不紅） |
+| 雲海、琉璃光 | 氣象署測站：每小時保存的自動站觀測（上方站：與觀測點同高度或更高；下方站：低 500 m 以上）；沒有時改用署屬有人站的 30 天逐時歷史 C-B0024-001（上方站同高度以上、下方站低 400 m 以上、兩站高差至少 200 m、都在 15 km 內） | 時段中間時刻前後 40 分鐘內：下方站濕度 ≥96%、能見度 <2 km 或天氣有「霧」，而且上方站濕度 ≤85%、沒有霧雨與降水 —— 雲頂夾在兩站之間 | 驗證、比對，也可以用來校準（雲頂夾在兩站之間就是雲海的必要條件） |
+
+各觀測點用哪些機場（`scoring.yaml` 的 `observations.metar_stations`）：
+
+| 觀測點 | 機場 | 備註 |
+|---|---|---|
+| 八里左岸 | RCTP 桃園、RCSS 松山 | 桃園在西南方約 23 km，冬季日落方向 |
+| 大屯山主峰 | RCSS 松山、RCTP 桃園 | 松山約 12 km |
+| 三仙台 | RCFN 臺東豐年 | 約 50 km，代表性較弱；網頁會顯示實際距離 |
+| 太平雲梯 | 不使用 | 嘉義 RCKU 不對外發布報文（IEM 存檔只到 2014-03-10、AWC 也查無）；清泉崗、臺南都在 75 km 外 |
+| 合歡山武嶺 | 不使用 | 最近的機場遠、海拔差 3000 m，代表性不夠，改靠鏡頭與人工回報 |
+
+2026-11-28 在 IEM 實查：臺灣網（TW__ASOS）有資料的只有 RCTP、RCSS、RCFN、RCMQ、RCNN、RCKH、RCQC；RCTP、RCSS 每 30 分鐘一筆（31 天 1649、1404 筆），RCFN 夜間不發報（31 天 966 筆）；連續查第 3 個站時 IEM 回 429「Too many requests」，所以程式每站之間停 6 秒、遇到 429 等 20 秒再試。
+
+### 第一次實測（2026-11-28，在開發環境用真實資料重放）
+
+用專案 Release 裡 2026-11-28 14:19 的狀態檔（22 次回推、2 次即時預報）加上從 IEM 抓的真實 METAR，跑同一套標註與驗證程式（數字是那一刻的快照，網站上的數字每小時會隨新標註更新）：
+
+- 機場條件標註 69 個日出日落：日落 46 次中 10 次條件符合、朝燒 23 次中 3 次。
+- 指數分級（每窗取事件前最後一次預報，全部是回推預報）：指數 ≥60 時 2 次中 1 次符合，30–60 時 6 次中 3 次，<30 時 58 次中 9 次；AUC 0.85（bootstrap 95% 區間 0.74–0.93）。樣本少，各級的區間很寬（例如 30–60 級是 19%–81%）。
+- 和簡單方法比（近 90 天，日落 44 窗）：本系統指數 AUC 0.80，單一模式 DWD ICON 0.83、ECMWF IFS 0.72、NOAA GFS 0.59，「中高雲 × 低雲少」簡單規則 0.79，持續性 0.62。目前**沒有證據顯示集成指數比 ICON 單一模式或簡單規則好**；朝燒 22 窗中本系統 0.95、簡單規則 0.93、GFS 0.90。
+- 例子：2026-11-12 日落，松山與桃園機場都報了高雲 BKN、低雲很少（條件符合），回推指數只有大屯山 13.6、八里 12.8 —— 這種漏報會隨標註累積進入校準與模式權重。
+
+限制（要一起看）：
+
+- 機場只看得到雲量與雲底，**看不到火燒雲本身**：條件符合不等於燒得紅，條件不符也可能因為局部雲況而出現。所以網頁一律寫「條件符合率」，不寫「發生率」。
+- 機場在平地，山上的觀測點與機場之間可能隔著地形；距離與標高寫在判讀與資料頁。
+- 測站濕度判定是雲頂位置的必要條件，不是「看得到雲海」的充分條件（例如雲層破碎、只有谷霧）。
+- 30 天逐時歷史只有署屬有人站，目前只有大屯山（鞍部 837 m／竹子湖 607 m）湊得出上下兩站；其他山區觀測點從新版上線那一小時起，靠每小時保存的自動站累積（每小時預報存一次觀測，雲海時段結束後就能標註）。
+- IEM 與 AWC 的格式已用真實回應確認（`tests/data/`）；C-B0024-001 要金鑰，取得網址（先試 datastore、再試 fileapi）與巢狀結構在 GitHub 上第一次執行時確認，失敗時錯誤訊息會出現在判讀與資料頁「實際觀測」。
 
 ## 資料來源：Open-Meteo、meteoblue、氣象署、Meteograms
 
@@ -509,14 +561,14 @@ python -m skyglow.import_photos D:\Photos\2026 --radius-km 3 --insert   # 另寫
 
 公路局清單有上千支鏡頭，絕大多數對著路面。系統不會自己決定哪支能用，只負責找出候選、讓你看一眼再核准：
 
-1. 網頁「鏡頭」區選地點與半徑（最多 30 km），按「開始找（開 GitHub issue）」，到 GitHub 按 Submit。`intake` 會派發 `discover`，候選清單在**下一次每小時執行後**出現在網頁。
-2. 每支候選鏡頭有距離、天空分數與建議；有縮圖密碼時另有一張加密的即時縮圖。**請在白天找**：夜間畫面看不出方向，系統也不會預先勾選。預先勾選只依「畫面上方有沒有平滑明亮的天空」判斷，看不出鏡頭朝東還是朝西，請逐張確認：朝西才留日落、朝東才留朝燒、看得到山谷才留雲海、夜間看得到山下燈光才留琉璃光。
+1. `discover.yml` 每天 12:07 自動替每個啟用的觀測點找一次（方圓 15 km；不到 3 支時列最近的 3 支，最遠 40 km），每支實際抓一張畫面，接著派發每小時 job，清單幾分鐘內出現在判讀與資料頁「鏡頭」。新版第一次在白天（9–16 時）執行每小時預報時，若還沒有候選清單，也會先派發一次。要立刻換地點或半徑，在同一區選地點與半徑（最多 40 km），按「開始找（開 GitHub issue）」→ Submit。
+2. 每支候選鏡頭有位置（路線、里程）、距離與相對方位（在觀測點的哪一側）、畫面是否取得與解析度、天空分數與建議；有縮圖密碼時另有一張加密的即時縮圖。**請在白天找**：夜間畫面看不出方向，系統也不會預先勾選。預先勾選只依「畫面上方有沒有平滑明亮的天空」判斷，看不出鏡頭朝東還是朝西，請逐張確認：朝西才留日落、朝東才留朝燒、看得到山谷才留雲海、夜間看得到山下燈光才留琉璃光。
 3. 勾選用途，按「核准勾選的鏡頭（開 GitHub issue）」→ Submit。`intake` 寫進 `config/cameras_approved.json` 並 commit，下一小時起開始擷取。要停用，在「已啟用的鏡頭」按移除，同樣開 issue。
 
 本機也可以用指令，結果寫到同一個檔案（環境變數 `SKYGLOW_CAMERAS_APPROVED` 可以改路徑）：
 
 ```bash
-python -m skyglow.cameras discover                         # 每個啟用地點方圓 8 km 內的鏡頭
+python -m skyglow.cameras discover                         # 每個啟用地點方圓 15 km 內的鏡頭
 python -m skyglow.cameras discover --site wuling --radius-km 5
 python -m skyglow.cameras discover --around 24.137,121.276 # 任意座標
 python -m skyglow.cameras approve CCTV-26-014A-031-001 --site wuling --use SEA,FIRE_SR
@@ -527,7 +579,21 @@ python -m skyglow.cameras refresh                          # 重新下載清單�
 
 本機的 `discover` 另外在 `$SKYGLOW_HOME` 寫出 `camera_candidates.html`（含即時快照，只在你的電腦上）。雲端的 `discover` job 只上傳 `candidates.json`，快照原圖隨 runner 結束刪除。
 
-核准結果和 `config/cameras.yaml` 合併使用，同一個 id 以核准檔為準。預設啟用的只有武嶺亭鏡頭 `CCTV-26-014A-031-001`（台 14 甲線），id 與座標取自第三方整理的鏡頭列表，**方向未確認**；第一次找鏡頭時請一併檢查，不適合就移除或改用途。
+核准結果和 `config/cameras.yaml` 合併使用，同一個 id 以核准檔為準。預設啟用的只有武嶺亭鏡頭 `CCTV-26-014A-031-001`（台 14 甲線）；2026-11-28 打開畫面看過，**主要拍到武嶺停車場，天空只在左上角一小塊**，建議改用下面清單裡的雪厚標尺或小風口。
+
+### 人工檢查過的候選（`config/camera_shortlist.yaml`）
+
+2026-11-28 16:05–16:20 在瀏覽器逐支打開畫面記錄：距離、方位、畫面裡天空約占多少、看得到什麼、適合哪種現象。判讀與資料頁「鏡頭」最上面列出這份清單，公路局鏡頭可以直接勾選核准（預先勾的是建議），YouTube 直播只給連結。
+
+| 觀測點 | 建議 | 說明 |
+|---|---|---|
+| 八里左岸 | 公路局 `CCTV-12-0610-002-001`（台61 南下 2K+937）、`CCTV-11-0610-000-001`（台61 濱海下 0K+250） | 兩支都在 2.9 km 外、畫面有一半左右是天空，下午 4 點的太陽就在畫面裡（朝日落方向）；另有兩支可用、北觀處觀音山直播可人工看 |
+| 大屯山主峰 | 陽管處「陽明書屋遠眺台北盆地」直播（人工） | 公路局最近的鏡頭在 6.7 km 外的淡水市區；陽管處直播看得到盆地雲海與西側天空 |
+| 太平雲梯 | 阿里山管理處「太平雲梯」直播（人工） | 公路局鏡頭都在梅山、石棹街道 |
+| 合歡山武嶺 | 公路局雪厚標尺 `CCTV-26-014A-032-002`、小風口 `CCTV-44-014A-036-001` | 天空約兩成、看得到遠方稜線；現在啟用的武嶺亭鏡頭不建議 |
+| 三仙台 | 東管處「三仙台」直播（人工） | 公路局鏡頭都沿台11線拍路面，看不到東邊海平面 |
+
+YouTube 直播依服務條款不能自動擷取，系統只列連結；人工看到的結果可以用抽查或 `labels/reports.csv` 回報，會成為排序最前的標註。
 
 ### 擷取
 
@@ -630,6 +696,14 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 - meteoblue Free Weather API 免費一年、1,000 萬 credits、約 2,500 次呼叫：[Free Weather API](https://business.meteoblue.com/products/weather-apis/free-weather-api)、[Free Weather API 文件](https://docs.meteoblue.com/en/weather-apis/free-weather-api/overview)；免費金鑰的 Clouds 套件為 3h／6h／日：[Forecast API configurator](https://docs.meteoblue.com/en/weather-apis/forecast-api/forecast-api-configurator)；Clouds 套件含低／中／高雲、日照時數、能見度：[Forecast API 套件](https://content.meteoblue.com/en/business-solutions/weather-apis/forecast-api)；packages 網址格式：[meteoblue API 總覽](https://docs.meteoblue.com/en/weather-apis/introduction/overview)。
 - meteograms.com 嵌入需要 API token、網站沒有寫資料來源模式：[meteograms.com](https://meteograms.com/)；示範 token 只限預設地點、Starter Plan 試用 3 天後每月 1,500 次免費且要登記付款資訊：[dashboard](https://dashboard.meteograms.com)。
 - GitHub 排程支援 `timezone`：[GitHub Changelog 2026-03-19](https://github.blog/changelog/2026-03-19-github-actions-late-march-2026-updates/)。其餘 GitHub 的限制見〈雲端的限制〉。
+- IEM 的 METAR 存檔涵蓋全球機場、資料來自 NOAAPort、MADIS 與 NCEI ISD：[IEM 資料集說明](https://mesonet.agron.iastate.edu/info/datasets/metar.html)；`asos.py` 有依 IP 的流量限制、忙碌時回 503：[asos.py 說明](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?help)。
+- AWC Data API 的 METAR 端點接受 `ids`、`format=json`、`hours`：[AWC Data API](https://aviationweather.gov/data/api/help)。
+- 氣象署 C-B0024-001 是「30 天觀測資料－地面測站觀測資料」，逐時，欄位含測站代碼、觀測時間、氣壓、溫度、相對濕度、風、降水量、日照時數，每天更新：[氣象署產品說明文件 2-3-2](https://www.cwa.gov.tw/Data/data_catalog/2-3-2.pdf)、[政府資料開放平臺 9206](https://data.gov.tw/dataset/9206)。
+
+未在 GitHub 上實際跑過（第一次執行時確認，失敗會顯示在判讀與資料頁）：
+
+- IEM `asos.py` 加上 `latlon=yes&elev=yes` 時的欄位名稱（程式讀 `lat`、`lon`、`elevation`；讀不到時距離顯示「座標未取得」，雲底改用設定檔裡的機場標高）。
+- C-B0024-001 先試資料庫 API（`/api/v1/rest/datastore/C-B0024-001`），不行再試檔案 API（`/fileapi/v1/opendataapi/C-B0024-001`）；JSON 的巢狀結構未確認，解析器不假設層次，只找「有測站代碼的物件」與其下「有觀測時間與濕度的物件」。
 - 氣象署開放資料放在 AWS 公開資料湖 `s3://cwaopendata`（ap-northeast-1），不需 AWS 帳號：[Registry of Open Data on AWS](https://registry.opendata.aws/cwa_opendata)。
 - 氣象署 WRF 資料集：15 與 3 公里解析度、第 0–84 小時、GRIB2、每 6 小時更新、免費、政府資料開放授權條款第 1 版：[data.gov.tw 58977](https://data.gov.tw/dataset/58977)。
 - 鄉鎮預報：368 鄉鎮市區，未來 3 天逐 3 小時有溫度、露點、相對溼度、降雨機率、風向、風速、舒適度、體感溫度、天氣現象、綜合描述 10 項，**沒有雲量**；一天發布 4 次：[氣象署產品說明 1-1-1](https://www.cwa.gov.tw/Data/data_catalog/1-1-1.pdf)。
@@ -672,11 +746,15 @@ Open-Meteo 計次規則：地點數 × max(1, 變數數 × 模式數 / 10) × ma
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest            # 99 個測試，約 1 分鐘
+python -m pytest            # 120 個測試，約 1 分鐘
 actionlint .github/workflows/*.yml   # 選用：workflow 語法與 shell 檢查
 ```
 
 全部離線，假 API 只存在於 `tests/synthetic.py`，影像測試用 PIL 畫的合成畫面，氣象署 WRF 用 eccodes 寫出的合成 GRIB2：幾何（θmax 封閉式、光線掠過高度、日落方位、俯角反推時刻）、API 參數與解析、額度控管、跨 3 小時缺值內插、物理分數、機率與事件式指標（列聯表手算對照、經濟價值、Murphy 分解恆等式）、邏輯迴歸、配對 Brier（部分涵蓋的成員）、標註匯入與影像判讀、preflight（模式被拒 400、3 小時一筆的模式、Single Runs 不接受日期範圍）、執行中模式被撤時自動改用可用模式、meteoblue 1 小時與 3 小時回應解析與輪流抓取、對照圖網址、歷史重播的「沒有偷看」檢查與續跑、照片 EXIF 配對、公路局清單解析、快照與 MJPEG 第一幀、拒絕 YouTube 網址、discover → approve → 事件窗內擷取、雲海／起霧／琉璃光規則判讀、學出判讀器並通過一致率關卡、影像保存的稀疏化、一個模擬 10 天的端到端學習迴圈。
+
+METAR 與 AWC 的測試輸入都是真實回應（`tests/data/`，查詢參數、抓取時間與檔案雜湊寫在該資料夾的 README），測站觀測用的是專案備份裡氣象署的真實回應。其餘測試輸入（合成影像、合成 GRIB2、`tests/synthetic.py` 的 Open-Meteo 替身）只用來檢查管線機制，不會進入正式資料庫或網頁；正式程式路徑只有真的連線。
+
+實際觀測標註新增：METAR 雲層、能見度、天氣現象（含單獨的 TS、VCSH 不算降水、TEMPO 之後不讀）、山頂觀測點忽略腳下雲層、日期跨月、IEM CSV 與 AWC JSON 解析、30 天歷史的兩種巢狀格式與故障值、有人站上下配對、已標註的時段不重抓、抓不到的時段 3 小時後重試且 36 小時後停止、自動站優先再改用有人站、歷史檔抓取失敗只記錄不中斷（錯誤訊息不含金鑰）、標註進入指數分級比對與網頁近 30 天紀錄、機場離線時每小時預測照常發布、兩個網頁分開建置、鏡頭方位與「最近 3 支」補位。
 
 雲端版新增：檔名在 Windows 上合法（不用 CON、AUX、NUL 等保留名稱、沒有只差大小寫的檔名）、狀態檔上傳與取回（資料庫與原始回應還原、只留兩份、每天一份備份、拒絕解壓到資料夾外）、擷取迴圈的間隔與上傳、上傳檔併入（去重、三格縮圖）、沒有密碼時完全不存影像、加密與解密（含錯誤密碼）、`intake` 的四種指令、WRF 讀檔（有雲量欄位與要推算兩種）、測站與鄉鎮預報解析、背景成員要回測證明才啟用、背景特徵只有在有幫助時才被選用、WRF 只在有新 run 時下載、網頁抽查資料與縮圖（發布的網站裡沒有任何未加密的 JPEG）、每晚學習的時間判斷，以及 API 金鑰不會出現在錯誤訊息、狀態檔與網頁檔案裡。
 

@@ -1,7 +1,22 @@
 "use strict";
+/* 天色預報：預報頁。只讀 data/forecast.json（每小時由 GitHub Actions 產生），沒有任何寫死的示範數字。 */
 
-const PHEN = { FIRE_SS: "日落火燒雲", FIRE_SR: "朝燒", SEA: "雲海", GLAZE: "琉璃光" };
-const FAMILY = { FIRE: "火燒雲", SEA: "雲海", GLAZE: "琉璃光" };
+const NAME = { FIRE_SS: "日落火燒雲", FIRE_SR: "朝燒", SEA: "雲海", GLAZE: "琉璃光" };
+const KIND = { FIRE_SS: "fire", FIRE_SR: "fire", SEA: "sea", GLAZE: "glaze" };
+const FAMILY = { FIRE: "火燒雲（日出日落）", SEA: "雲海", GLAZE: "琉璃光" };
+const FAMILY_KIND = { FIRE: "fire", SEA: "sea", GLAZE: "glaze" };
+const SOURCE = {
+  report: "人工回報", webcam: "鏡頭判讀", webcam_sea: "鏡頭判讀", webcam_glaze: "鏡頭判讀",
+  obs_metar: "機場觀測", obs_station: "測站觀測"
+};
+const SOURCE_DEF = {
+  report: "到場的人回報有看到。",
+  webcam: "已和人工回報比對過、準確度達標的鏡頭判讀。",
+  webcam_sea: "已和人工回報比對過、準確度達標的鏡頭判讀。",
+  webcam_glaze: "已和人工回報比對過、準確度達標的鏡頭判讀。",
+  obs_metar: "條件符合＝太陽事件前後 45 分鐘內，附近機場觀測到高雲 3/8–7/8、觀測點高度的雲不超過 4/8、沒有降水。只說明雲況，不代表一定燒得紅。",
+  obs_station: "條件符合＝觀測點下方的氣象站在雲裡（濕度 ≥96% 或起霧）、上方的站在雲外（濕度 ≤85%），也就是雲頂夾在兩站之間。"
+};
 const COMP = {
   canvas: "畫布", path: "光路", overhead: "頭頂", clarity: "通透", geom: "幾何",
   layer: "低雲層", top: "雲頂高度", flat: "雲面平整", view: "頭頂視野",
@@ -9,22 +24,26 @@ const COMP = {
 };
 const CONF = { high: "高", medium: "中", low: "低" };
 const MODEL = {
-  ecmwf_ifs025: "ECMWF IFS", ncep_gfs_seamless: "NOAA GFS", dwd_icon_seamless: "DWD ICON", meteoblue: "meteoblue"
+  ecmwf_ifs025: "ECMWF IFS", ncep_gfs_seamless: "NOAA GFS", dwd_icon_seamless: "DWD ICON", meteoblue: "meteoblue",
+  cwa_wrf3: "氣象署 WRF 3 km"
 };
-const BASE = {
-  system_index: "本系統物理指數", persistence: "持續性（昨天有沒有）", "rule:canvas_x_low": "簡單規則（中高雲×低雲少）"
-};
+let NOTES = {};  // per site: why a record has no observations (forecast.json history_notes)
+
+/* "八里左岸（渡船頭）" → ["八里左岸", "渡船頭"] so the grid label breaks where it reads well */
+function nameParts(name) {
+  const m = /^(.*?)（(.*)）$/.exec(name || "");
+  return m ? [m[1], m[2]] : [name, ""];
+}
+const ORIGIN = { live: "即時", hindcast: "回推" };
 const WEEK = "日一二三四五六";
-const SRC = { report: "人工回報", webcam: "火燒雲影像判讀", webcam_sea: "雲海影像判讀", webcam_glaze: "琉璃光影像判讀" };
-const JSTAT = {
-  learned: "已學會", "learned, below accuracy bar": "已訓練，準確度未達門檻", "waiting for checked windows": "等待人工確認樣本"
-};
+const TZ = "Asia/Taipei";
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") node.className = v;
+    else if (k === "style") node.setAttribute("style", v);
     else node.setAttribute(k, v === true ? "" : String(v));
   }
   for (const c of children.flat(Infinity)) {
@@ -34,275 +53,367 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-function hm(iso) {
-  return iso ? iso.slice(11, 16) : "—";
+/* ---------- time helpers: the JSON carries local (+08:00) ISO strings ---------- */
+const fmtKey = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23"
+});
+function hourKey(ms) {
+  const p = Object.fromEntries(fmtKey.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}`;
+}
+function todayKey() { return hourKey(Date.now()).slice(0, 10); }
+function hm(iso) { return iso ? iso.slice(11, 16) : "—"; }
+function md(dateStr) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.slice(0, 10).split("-").map(Number);
+  return `${m}/${d}（${WEEK[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
+}
+function dayWord(dateStr) {
+  const t = todayKey();
+  const ms = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  const diff = Math.round((ms(dateStr) - ms(t)) / 86400000);
+  return diff === 0 ? "今天" : diff === 1 ? "明天" : diff === -1 ? "昨天" : diff === 2 ? "後天" : md(dateStr);
 }
 
-function md(iso) {
-  if (!iso) return "";
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return `${m}/${d}（${WEEK[wd]}）`;
+/* ---------- values ---------- */
+function hasP(it) { return it.p !== null && it.p !== undefined; }
+function val(it) { return hasP(it) ? it.p * 100 : it.score; }
+function valText(it) { return hasP(it) ? `${Math.round(it.p * 100)}%` : `${Math.round(it.score)}`; }
+function unit(it) { return hasP(it) ? "機率" : "指數"; }
+function level(v) { return v === null || v === undefined ? 0 : v >= 60 ? 3 : v >= 30 ? 2 : v >= 15 ? 1 : 0; }
+function pct(x) { return x === null || x === undefined ? "—" : `${Math.round(x * 100)}%`; }
+
+/* ---------- 色票：the next 24 hours, every site ---------- */
+function hourCells(site) {
+  const cells = {};
+  const put = (key, kind, it) => { (cells[key] = cells[key] || []).push({ kind, it }); };
+  for (const it of site.fire || []) put((it.ref || it.start).slice(0, 13), "fire", it);
+  for (const it of site.sea || []) put(it.hour, "sea", it);
+  for (const it of site.glaze || []) put(it.hour, "glaze", it);
+  return cells;
 }
 
-function hasP(item) {
-  return item.p !== null && item.p !== undefined;
+function chip(entries, key) {
+  const label = entries && entries.length
+    ? entries.map((e) => `${NAME[e.it.phenomenon]} ${unit(e.it)} ${valText(e.it)}`).join("，")
+    : "這一小時沒有預報的景觀";
+  const title = `${md(key)} ${key.slice(11)} 時：${label}`;
+  const attrs = (cls) => ({ class: cls, title, role: "img", "aria-label": title });
+  if (!entries || !entries.length) return el("span", attrs("chip"));
+  const lit = entries.filter((e) => level(val(e.it)) > 0);
+  if (!lit.length) return el("span", attrs(`chip faint k-${entries[0].kind}`));  // forecast exists, index under 15
+  if (lit.length === 1) return el("span", attrs(`chip l${level(val(lit[0].it))} k-${lit[0].kind}`));
+  return el("span", attrs("chip split"), lit.map((e) => el("i", { class: `l${level(val(e.it))} k-${e.kind}` })));
 }
 
-function value(item) {
-  return hasP(item) ? item.p * 100 : item.score;
+function dayKeys(f) {
+  const ref = Date.parse(f.issue_time);
+  return Array.from({ length: 24 }, (_, i) => hourKey(ref + i * 3600000));
 }
 
-function valueText(item) {
-  return hasP(item) ? `${Math.round(item.p * 100)}%` : `${Math.round(item.score)}`;
+function dateLine(dateStr) {
+  const w = dayWord(dateStr);
+  return w === md(dateStr) ? w : `${w} ${md(dateStr)}`;
 }
 
-function level(v) {
-  return v >= 60 ? "hi" : v >= 30 ? "mid" : "lo";
+function swatch(f) {
+  const box = document.getElementById("swatch");
+  if (!f.sites.length) { box.replaceChildren(); return; }
+  const keys = dayKeys(f);
+  const segs = [];
+  for (const k of keys) {
+    const d = k.slice(0, 10);
+    if (segs.length && segs[segs.length - 1].d === d) segs[segs.length - 1].n += 1;
+    else segs.push({ d, n: 1 });
+  }
+  const days = el("div", { class: "swatch-days", "aria-hidden": "true" }, segs.map((g) =>
+    el("span", { style: `grid-column: span ${g.n}` }, g.n >= 3 ? dateLine(g.d) : "")));
+  const axis = el("div", { class: "swatch-axis", "aria-hidden": "true" }, keys.map((k, i) =>
+    el("span", { class: i % 3 === 0 ? "tick3" : "" }, k.slice(11))));
+  const rows = [];
+  rows.push(el("span", {}), el("div", {}, days, axis));
+  for (const s of f.sites) {
+    const cells = hourCells(s);
+    const [main, sub] = nameParts(s.name);
+    rows.push(el("a", { class: "swatch-name", href: `#site-${s.site_id}` }, main,
+      el("small", {}, `${sub ? `${sub}　` : ""}海拔 ${Math.round(s.elev_m)} m`)));
+    rows.push(el("div", { class: "chips" }, keys.map((k) => chip(cells[k], k))));
+  }
+  const key = el("p", { class: "swatch-key" },
+    el("span", {}, "指數", el("span", { class: "steps", "aria-hidden": "true" },
+      [1, 2, 3].map((l) => el("i", { class: `l${l} k-fire` }))), "15–30、30–60、60 以上"),
+    el("span", {}, el("span", { class: "chip faint k-sea", style: "width:12px;height:12px", "aria-hidden": "true" }), "有預報、指數不到 15"),
+    el("span", {}, "日出日落標在太陽事件那一小時"));
+  box.replaceChildren(el("div", { class: "swatch-grid" }, rows), key);
 }
 
-function fmt(v, digits = 3) {
-  return v === null || v === undefined ? "—" : Number(v).toFixed(digits);
+/* ---------- picks ---------- */
+function picks(f) {
+  const box = document.getElementById("picks");
+  if (!f.sites.length) { box.replaceChildren(el("p", { class: "none" }, "這一輪沒有新的預報（見上方說明）。")); return; }
+  const cand = [];
+  for (const s of f.sites) {
+    for (const it of s.fire || []) cand.push({ v: val(it), it, s, when: it.ref, line: () => [
+      el("b", {}, hm(it.ref)), el("span", { class: "nw" }, dayWord(it.date)), el("span", { class: "nw" }, s.name),
+      el("span", { class: "nw" }, NAME[it.phenomenon]), el("span", { class: "nw" }, `${unit(it)} ${valText(it)}`),
+      el("em", {}, `${it.phenomenon === "FIRE_SS" ? "日落" : "日出"}時刻；最亮約 ${hm(it.peak)}，信心${CONF[it.confidence] || it.confidence}`)] });
+    for (const [ph, best] of [["SEA", s.sea_best], ["GLAZE", s.glaze_best]]) {
+      if (!best) continue;
+      const it = { score: best.score, p: best.p, phenomenon: ph };
+      cand.push({ v: val(it), it, s, when: best.start, line: () => [
+        el("b", {}, `${hm(best.start)}–${hm(best.end)}`), el("span", { class: "nw" }, dayWord(best.start.slice(0, 10))),
+        el("span", { class: "nw" }, s.name), el("span", { class: "nw" }, NAME[ph]), el("span", { class: "nw" }, `${unit(it)} ${valText(it)}`)] });
+    }
+  }
+  const top = cand.filter((c) => c.v >= 30).sort((a, b) => b.v - a.v).slice(0, 3);
+  if (!top.length) {
+    const best = cand.sort((a, b) => b.v - a.v)[0];
+    box.replaceChildren(el("p", { class: "none" }, "接下來 24 小時沒有指數達 30 的時段",
+      best ? `；最高是${best.s.name}的${NAME[best.it.phenomenon]}（${valText(best.it)}）。` : "。"));
+    return;
+  }
+  box.replaceChildren(el("ol", {}, top.map((c) => el("li", {},
+    el("span", { class: `bar k-${KIND[c.it.phenomenon]}`, "aria-hidden": "true" }),
+    el("p", { class: "line" }, c.line())))));
 }
 
-function bars(components) {
-  return el("div", { class: "bars" }, Object.entries(components || {}).map(([k, v]) =>
-    el("div", { class: "bar" },
-      el("span", { class: "bar-name" }, COMP[k] || k),
-      el("span", { class: "bar-track" },
-        el("span", { class: "bar-fill", style: `width:${Math.round(Math.max(0, Math.min(1, v ?? 0)) * 100)}%` })),
-      el("span", { class: "bar-val" }, v === null || v === undefined ? "—" : Number(v).toFixed(2)))));
+/* ---------- site pages ---------- */
+function comps(components) {
+  const entries = Object.entries(components || {});
+  if (!entries.length) return null;
+  return el("div", { class: "comp", "aria-label": "指數組成" }, entries.map(([k, v]) => [
+    el("span", {}, COMP[k] || k),
+    el("span", { class: "track" }, el("span", { class: "fill", style: `display:block;width:${Math.round(Math.max(0, Math.min(1, v ?? 0)) * 100)}%` })),
+    el("span", { class: "v" }, v === null || v === undefined ? "—" : Number(v).toFixed(2))]));
 }
 
-function fireCard(item) {
-  const v = value(item);
-  const edge = item.light_edge_kind === "last" ? "最後光線" : "最早光線";
-  const event = item.phenomenon === "FIRE_SS" ? "日落" : "日出";
-  return el("article", { class: `card ${level(v)}` },
-    el("header", {},
-      el("h4", {}, `${item.label} ${md(item.date)}`),
-      el("span", { class: "badge" }, hasP(item) ? "機率 " : "指數 ", valueText(item))),
-    el("p", { class: "times" },
-      `${event} ${hm(item.ref)}・峰值 ${hm(item.peak)}（${hm(item.peak_lo)}–${hm(item.peak_hi)}）・${edge} ${hm(item.light_edge)}`),
-    el("p", { class: "meta" },
-      `信心 ${CONF[item.confidence] || item.confidence}・模式差 ${fmt(item.spread, 1)}・太陽方位 ${fmt(item.sun_az, 0)}°・提前 ${fmt(item.lead_h, 1)} 小時`),
-    (item.members || []).length
-      ? el("p", { class: "meta" }, `成員：${item.members.map((m) => MODEL[m] || m).join("・")}`)
-      : null,
-    bars(item.components),
-    item.ask_report ? el("p", { class: "ask" }, "這一窗預測最不確定，若你在現場，回報結果最有幫助。") : null);
+function fireEvent(it) {
+  const edge = it.light_edge_kind === "last" ? "最後光線" : "最早光線";
+  const ev = it.phenomenon === "FIRE_SS" ? "日落" : "日出";
+  return el("article", { class: "event" },
+    el("h3", {}, el("span", { class: "sw fire", "aria-hidden": "true" }), `${NAME[it.phenomenon]}　${dateLine(it.date)}`),
+    el("div", { class: "big" },
+      el("span", { class: `score-chip l${level(val(it))} k-fire`, role: "img", "aria-label": `${unit(it)} ${valText(it)}` },
+        valText(it), el("small", {}, unit(it))),
+      el("ul", { class: "facts" },
+        el("li", {}, el("span", {}, ev), hm(it.ref)),
+        el("li", {}, el("span", {}, "最亮"), `${hm(it.peak)}（${hm(it.peak_lo)}–${hm(it.peak_hi)}）`),
+        el("li", {}, el("span", {}, edge), hm(it.light_edge)))),
+    el("ul", { class: "facts small" },
+      el("li", {}, el("span", {}, "信心"), CONF[it.confidence] || it.confidence),
+      el("li", {}, el("span", {}, "模式間差異"), it.spread === null || it.spread === undefined ? "—" : Number(it.spread).toFixed(1)),
+      el("li", {}, el("span", {}, "太陽方位"), it.sun_az === null || it.sun_az === undefined ? "—" : `${Math.round(it.sun_az)}°`),
+      (it.members || []).length ? el("li", {}, el("span", {}, "模式"), it.members.map((m) => MODEL[m] || m).join("、")) : null,
+      (it.background || []).length ? el("li", {}, el("span", {}, "背景比對（不計分）"), it.background.map((m) => MODEL[m] || m).join("、")) : null),
+    comps(it.components),
+    it.ask_report ? el("p", { class: "ask" }, "這一次最拿不準。如果你在現場，回報結果對校準最有幫助。") : null);
 }
 
-function strip(title, items, best) {
+function hourly(title, kind, items, best, keys) {
   if (!items || !items.length) return null;
   const head = best
-    ? `最佳 ${md(best.start)} ${hm(best.start)}–${hm(best.end)}（${Math.round(best.score)}）`
-    : "未見明顯時段";
-  return el("section", { class: "strip" },
-    el("h4", {}, title, el("span", { class: "best" }, head)),
-    el("div", { class: "cells" }, items.map((it) => {
-      const v = Math.max(0, Math.min(1, value(it) / 100));
-      return el("div", {
-        class: v >= 0.5 ? "cell dark" : "cell",
-        style: `--v:${v.toFixed(3)}`,
-        title: `${it.hour.replace("T", " ")} 時 ${it.label} ${valueText(it)}・信心${CONF[it.confidence] || it.confidence}`
-      },
-      el("span", { class: "cell-h" }, it.hour.slice(11)),
-      el("span", { class: "cell-v" }, valueText(it)));
+    ? el("em", {}, `最佳 ${dayWord(best.start.slice(0, 10))} ${hm(best.start)}–${hm(best.end)}，${best.p !== null && best.p !== undefined ? `機率 ${Math.round(best.p * 100)}%` : `指數 ${Math.round(best.score)}`}`)
+    : el("em", {}, "沒有特別突出的時段");
+  const byKey = Object.fromEntries(items.map((it) => [it.hour, it]));
+  return el("section", { class: "hours" },
+    el("h3", {}, el("span", { class: `sw ${kind}`, "aria-hidden": "true" }), title, head),
+    el("div", { class: "hour-row" }, keys.map((k) => {
+      const it = byKey[k];
+      const tick = k.slice(11);
+      if (!it) return el("div", { class: "off" }, el("span", { class: "chip gap", title: `${tick} 時不在${title.slice(0, 3)}的預報時段` }), +tick % 3 === 0 ? tick : "");
+      const lv = level(val(it));
+      return el("div", {},
+        el("span", { class: `chip ${lv ? `l${lv}` : "faint"} k-${kind}`, title: `${it.hour.replace("T", " ")} 時 ${unit(it)} ${valText(it)}，信心${CONF[it.confidence] || it.confidence}` }),
+        +tick % 3 === 0 ? tick : "");
     })));
+}
+
+function historyBlock(siteId, hist, phenomena) {
+  if (!hist) {
+    return el("section", { class: "history" }, el("h3", {}, "近 30 天"),
+      el("p", { class: "hist-sum" }, "這個觀測點近 30 天沒有預報紀錄。"));
+  }
+  const today = todayKey();
+  const days = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.parse(`${today}T12:00:00+08:00`) - i * 86400000);
+    days.push(hourKey(d.getTime()).slice(0, 10));
+  }
+  const blocks = [];
+  const fire = hist.fire || [];
+  const fireKinds = ["FIRE_SS", "FIRE_SR"].filter((p) => phenomena.includes(p));
+  const why = (NOTES[siteId] || {}).fire;
+  for (const ph of fireKinds) {
+    const byDay = Object.fromEntries(fire.filter((x) => x.ph === ph).map((x) => [x.date, x]));
+    if (why && !fire.some((x) => x.ph === ph && x.obs)) blocks.push(el("p", { class: "hist-why" }, `${NAME[ph]}不做機場條件比對：${why}；改等鏡頭判讀或現場回報。`));
+    blocks.push(histRow(NAME[ph], "fire", days, (d) => byDay[d] && { v: byDay[d].score, obs: byDay[d].obs,
+      tip: `${md(d)} ${NAME[ph]}：指數 ${byDay[d].score ?? "—"}${byDay[d].origin ? `（${ORIGIN[byDay[d].origin] || byDay[d].origin}，提前 ${byDay[d].lead_h} 小時）` : ""}${obsText(byDay[d].obs)}` }));
+  }
+  for (const ph of ["SEA", "GLAZE"].filter((p) => phenomena.includes(p))) {
+    const byDay = Object.fromEntries((hist[ph] || []).map((x) => [x.date, x]));
+    blocks.push(histRow(`${NAME[ph]}（每日最高）`, KIND[ph], days, (d) => {
+      const x = byDay[d];
+      if (!x) return null;
+      const obs = x.labeled ? { occurred: x.occurred > 0 ? 1 : 0, hours: x.labeled, hit: x.occurred } : null;
+      return { v: x.max, obs, tip: `${md(d)} ${NAME[ph]}：當天最高指數 ${x.max ?? "—"}${x.best_hour ? `（${x.best_hour} 時）` : ""}${obs ? `；觀測 ${x.labeled} 小時中 ${x.occurred} 小時條件符合` : "；沒有觀測"}` };
+    }));
+  }
+  return el("section", { class: "history" }, el("h3", {}, "近 30 天：預報與實際觀測"), blocks,
+    el("div", { class: "hist-axis", "aria-hidden": "true" }, el("span", {}, md(days[0])), el("span", {}, md(days[days.length - 1]))),
+    el("p", { class: "hist-key" }, el("span", {}, el("i", { class: "yes" }), "觀測到條件符合"),
+      el("span", {}, el("i", {}), "觀測到條件不符"), el("span", {}, "沒有圓點＝沒有觀測")));
+}
+
+function obsText(obs) {
+  if (!obs) return "；沒有觀測";
+  return `；${SOURCE[obs.source] || obs.source}：${obs.occurred ? "條件符合" : "條件不符"}${obs.note ? `（${obs.note}）` : ""}`;
+}
+
+function histRow(title, kind, days, get) {
+  const cols = days.map((d) => {
+    const x = get(d);
+    if (!x) return el("div", { class: "col", title: `${md(d)}：沒有紀錄` }, el("span", { class: "b", style: "height:2px;background:var(--chip-0)" }), el("span", { class: "dot none" }));
+    const h = x.v === null || x.v === undefined ? 2 : Math.max(2, Math.round((x.v / 100) * 40));
+    return el("div", { class: "col", title: x.tip },
+      el("span", { class: `b l${level(x.v)} k-${kind}`, style: `height:${h}px` }),
+      el("span", { class: `dot ${x.obs ? (x.obs.occurred ? "yes" : "") : "none"}` }));
+  });
+  const scored = days.map(get).filter(Boolean);
+  const withObs = scored.filter((x) => x.obs);
+  const hiDays = withObs.filter((x) => x.v >= 60);
+  const loDays = withObs.filter((x) => x.v !== null && x.v < 30);
+  const sum = !scored.length ? "近 30 天沒有紀錄。"
+    : `有預報 ${scored.length} 天，其中 ${withObs.length} 天有觀測`
+      + (withObs.length ? `；指數 60 以上 ${hiDays.length} 天中 ${hiDays.filter((x) => x.obs.occurred).length} 天條件符合，30 以下 ${loDays.length} 天中 ${loDays.filter((x) => x.obs.occurred).length} 天條件符合。` : "。");
+  return el("div", { class: "hist-row" }, el("p", { class: "hist-title" }, title, el("span", {}, sum)),
+    el("div", { class: "hist", role: "img", "aria-label": `${title}近 30 天：${sum}` }, cols));
 }
 
 function refs(r) {
   if (!r || (!(r.links || []).length && !(r.images || []).length)) return null;
   return el("details", { class: "refs" },
     el("summary", {}, "對照其他預報"),
-    el("p", { class: "links" }, (r.links || []).map((l) =>
-      el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.label))),
+    el("p", {}, (r.links || []).map((l) => [el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.label), "　"])),
     (r.images || []).map((img) => el("figure", {},
       el("img", { src: img.src, alt: `${img.provider} 氣象圖`, loading: "lazy" }),
-      el("figcaption", {}, img.provider === "meteoblue"
-        ? el("a", { href: img.link, target: "_blank", rel: "noopener" }, "Weather data by meteoblue")
-        : el("a", { href: img.link, target: "_blank", rel: "noopener" }, "Meteograms")))));
+      el("figcaption", { class: "meta" }, el("a", { href: img.link, target: "_blank", rel: "noopener" },
+        img.provider === "meteoblue" ? "Weather data by meteoblue" : "Meteograms")))));
 }
 
-function siteCard(site) {
-  return el("section", { class: "site" },
-    el("h3", {}, site.name, el("span", { class: "elev" }, `海拔 ${Math.round(site.elev_m)} m`)),
-    site.fire.map(fireCard),
-    strip("雲海（逐時）", site.sea, site.sea_best),
-    strip("琉璃光（逐時）", site.glaze, site.glaze_best),
-    refs(site.references));
+function sitePage(site, hist, keys) {
+  const ph = site.phenomena || [];
+  return el("section", { class: "site", id: `site-${site.site_id}`, "aria-labelledby": `h-${site.site_id}` },
+    el("header", { class: "site-head" },
+      el("h2", { id: `h-${site.site_id}` }, site.name),
+      el("p", {}, `海拔 ${Math.round(site.elev_m)} m　${ph.map((p) => NAME[p]).join("、")}`)),
+    el("div", { class: "site-body" },
+      el("div", {},
+        (site.fire || []).map(fireEvent),
+        hourly("雲海（逐時）", "sea", site.sea, site.sea_best, keys),
+        hourly("琉璃光（逐時）", "glaze", site.glaze, site.glaze_best, keys),
+        !(site.fire || []).length && !(site.sea || []).length && !(site.glaze || []).length
+          ? el("p", { class: "meta" }, "這一輪沒有這個觀測點的預報。") : null,
+        refs(site.references)),
+      historyBlock(site.site_id, hist, ph)));
 }
 
-function pct(v) {
-  return v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`;
-}
-
-function eventTable(m) {
-  const rows = [];
-  for (const ph of ["FIRE_SS", "FIRE_SR", "SEA", "GLAZE"]) {
-    const g = (m.rollup || {})[ph] || {};
-    for (const [key, name] of [["live", "即時・機率"], ["index", "即時・指數"], ["index@hindcast", "歷史重播・指數"]]) {
-      const s = g[key] && g[key].all;
-      if (!s || !s.events) continue;
-      const b = s.events.best || {};
-      const v = s.events.value || {};
-      rows.push(el("tr", {},
-        el("td", {}, PHEN[ph]), el("td", {}, name), el("td", {}, s.n_windows), el("td", {}, s.n_pos),
-        el("td", {}, b.threshold == null ? "—" : key === "live" ? pct(b.threshold) : Math.round(b.threshold * 100)),
-        el("td", {}, pct(b.pod)), el("td", {}, pct(b.far)), el("td", {}, fmt(b.csi, 2)), el("td", {}, fmt(b.pss, 2)),
-        el("td", {}, fmt(v["0.1"] && v["0.1"].value, 2)), el("td", {}, fmt(v["0.3"] && v["0.3"].value, 2)),
-        el("td", {}, s.timing && s.timing.n ? `${pct(s.timing.hit_rate)}（${s.timing.n}）` : "—")));
+/* ---------- accuracy ---------- */
+function accuracy(f) {
+  const box = document.getElementById("accuracy");
+  const acc = f.accuracy || {};
+  const fams = acc.families || {};
+  document.getElementById("acc-intro").textContent = acc.days
+    ? `近 ${acc.days} 天，每次用「事件開始前最後一次發布的預報」對照實際觀測。回推＝用當時已發布的模式預報重算，沒有用到事後資料。`
+    : "";
+  const blocks = [];
+  for (const fam of ["FIRE", "SEA", "GLAZE"]) {
+    const bySrc = fams[fam] || {};
+    for (const [src, s] of Object.entries(bySrc).sort((a, b) => b[1].n - a[1].n)) {
+      const rows = [];
+      const labels = ["30 以下", "30–60", "60 以上"];
+      for (const i of [2, 1, 0]) {
+        const b = s.bins[i] || {};
+        rows.push(el("dt", {}, `指數 ${labels[i]}`),
+          el("dd", {}, el("div", { class: "track" }, el("div", { class: `fill k-${FAMILY_KIND[fam]}`, style: `width:${b.rate === null || b.rate === undefined ? 0 : Math.round(b.rate * 100)}%` }))),
+          el("dd", { class: "num", title: b.ci ? `95% 區間 ${pct(b.ci[0])}–${pct(b.ci[1])}` : "" }, b.n ? `${pct(b.rate)}（${b.occurred}/${b.n}）` : "0 次"));
+      }
+      const origins = Object.entries(s.origins || {}).map(([o, n]) => `${ORIGIN[o] || o} ${n}`).join("、");
+      blocks.push(el("article", { class: "acc" },
+        el("h3", {}, el("span", { class: `sw ${FAMILY_KIND[fam]}`, "aria-hidden": "true" }), `${FAMILY[fam]}｜${SOURCE[src] || src}`),
+        el("p", { class: "def" }, SOURCE_DEF[src] || ""),
+        el("dl", {}, rows),
+        el("p", { class: "foot" }, `共 ${s.n} 次，其中 ${s.occurred} 次條件符合`,
+          s.auc === null || s.auc === undefined ? "" : `；AUC ${Number(s.auc).toFixed(2)}${s.auc_ci ? `（95% 區間 ${Number(s.auc_ci[0]).toFixed(2)}–${Number(s.auc_ci[1]).toFixed(2)}）` : ""}，0.5＝沒有鑑別力、1＝完美`,
+          `；${(s.first || "").slice(0, 10)}～${(s.last || "").slice(0, 10)}`, origins ? `（${origins}）` : "")));
     }
   }
-  if (!rows.length) return el("p", { class: "meta" }, "事件式驗證：尚無可用標註。");
-  return el("div", { class: "scroll" }, el("table", { class: "metrics left2 wide" },
-    el("thead", {}, el("tr", {}, ["現象", "對象", "事件數", "發生", "最佳門檻", "命中率", "誤報率", "CSI", "PSS",
-      "價值 α=0.1", "價值 α=0.3", "峰值 ±10 分"].map((t) => el("th", {}, t)))),
-    el("tbody", {}, rows)));
-}
-
-function baselineTable(m) {
-  const rows = [];
-  for (const [ph, res] of Object.entries(m.baselines || {})) {
-    for (const [name, s] of Object.entries(res)) {
-      const label = BASE[name] || (name.startsWith("member:") ? `單一模式 ${MODEL[name.slice(7)] || name.slice(7)}` : name);
-      rows.push(el("tr", {}, el("td", {}, PHEN[ph] || ph), el("td", {}, label), el("td", {}, s.n),
-        el("td", {}, fmt(s.auc, 3)), el("td", {}, fmt(s.brier, 3)), el("td", {}, fmt(s.best && s.best.pss, 2))));
-    }
+  if (!blocks.length) {
+    box.replaceChildren(el("p", { class: "acc-empty" },
+      "實際觀測比對目前 0 次。比對每小時自動進行，進度與錯誤訊息見",
+      el("a", { href: "ops.html#observations" }, "判讀與資料頁"), "。"));
+    return;
   }
-  if (!rows.length) return null;
-  return el("details", {}, el("summary", {}, "與基準方法比較（近 90 天）"),
-    el("div", { class: "scroll" }, el("table", { class: "metrics left2" },
-      el("thead", {}, el("tr", {}, ["現象", "方法", "樣本", "AUC", "Brier", "最佳 PSS"].map((t) => el("th", {}, t)))),
-      el("tbody", {}, rows))),
-    el("p", { class: "meta" }, "Brier 只對機率有意義；指數類（÷100）的 Brier 僅供參考，比較排序能力請看 AUC 與 PSS。"));
+  box.replaceChildren(el("div", { class: "acc-grid" }, blocks));
 }
 
-function sourceView(m) {
-  const d = m.data_sources || {};
-  const items = Object.entries(d.forecast || {}).map(([k, v]) => el("li", {},
-    `${MODEL[k] || k}：${v.usable ? "可用" : "停用"}`,
-    v.usable && v.profile_levels ? `（剖面層 ${v.profile_levels.join("/")} hPa）` : "",
-    !v.usable && v.error ? `（${v.error}）` : ""));
-  const mb = d.meteoblue || {};
-  items.push(el("li", {}, `meteoblue：${mb.configured === false ? "未設定金鑰" : mb.ok ? "可用" : mb.skipped ? "本輪未檢查" : mb.error || "—"}`));
-  items.push(el("li", {}, `空氣品質（CAMS）：${d.air_quality ? (d.air_quality.ok ? "可用" : d.air_quality.error) : "—"}`));
-  const sr = d.single_runs || {};
-  items.push(el("li", {}, `歷史重播（Single Runs API）：${!sr.checked ? "未檢查" : sr.ok ? (sr.date_range ? "可用" : "可用（不接受日期範圍，改抓整個 run）") : sr.error || "不可用"}`));
-  const o = m.predictions_by_origin || {};
-  const origin = Object.entries(o).map(([k, v]) =>
-    `${k === "live" ? "即時" : k === "hindcast" ? "歷史重播" : k} ${v.issues} 次發布（${(v.first || "").slice(0, 10)}～${(v.last || "").slice(0, 10)}）`);
-  return el("details", {}, el("summary", {}, `資料來源檢查（${d.checked_at ? d.checked_at.slice(0, 16).replace("T", " ") : "—"}）`),
-    el("ul", {}, items), origin.length ? el("p", { class: "meta" }, `預測紀錄：${origin.join("；")}`) : null);
-}
-
-function imageryView(m) {
-  const im = m.imagery || {};
-  const cams = (im.cameras || []).filter((c) => c.active);
-  const by = ((m.labels || {}).agreement || {}).by_source || {};
-  const allowed = new Set((m.labels || {}).allowed_sources || []);
-  const camRows = cams.map((c) => el("tr", {},
-    el("td", {}, c.id), el("td", {}, c.site_id || "—"),
-    el("td", {}, (c.use || []).map((u) => PHEN[u] || u).join("、")),
-    el("td", {}, `${c.ok_24h}/${c.ok_24h + c.errors_24h}`),
-    el("td", {}, c.last_ok ? c.last_ok.slice(5, 16).replace("T", " ") : "—")));
-  const judges = [];
-  for (const [fam, byCam] of Object.entries(im.judges || {})) {
-    for (const [cam, s] of Object.entries(byCam)) {
-      judges.push(el("li", {}, `${FAMILY[fam] || fam}・${cam}：${JSTAT[s.status] || s.status}（已確認 ${s.n} 窗、其中發生 ${s.n_pos}`,
-        s.cv_acc == null ? "" : `；交叉驗證準確率 ${Math.round(s.cv_acc * 100)}%`, "）"));
-    }
-  }
-  const agree = Object.entries(by).map(([src, v]) => el("li", {},
-    `${SRC[src] || src}：`, v.rate == null ? "尚無人工比對" : `與人工一致 ${Math.round(v.rate * 100)}%（${v.n} 窗）`,
-    allowed.has(src) ? "，已納入驗證" : "，尚未納入驗證"));
-  const lr = im.list_refresh;
-  const errs = cams.filter((c) => c.last_error).map((c) => el("li", {}, `${c.id}：${c.last_error}`));
-  return el("details", {}, el("summary", {}, `影像判讀（啟用鏡頭 ${cams.length}）`),
-    cams.length ? el("div", { class: "scroll" }, el("table", { class: "metrics left2" },
-      el("thead", {}, el("tr", {}, ["鏡頭", "地點", "用途", "24 小時成功/嘗試", "最後成功"].map((t) => el("th", {}, t)))),
-      el("tbody", {}, camRows))) : el("p", { class: "meta" }, "尚未啟用任何鏡頭。"),
-    agree.length ? el("ul", {}, agree) : null,
-    judges.length ? el("ul", {}, judges) : el("p", { class: "meta" }, "判讀器尚未訓練：需要每個鏡頭至少 20 個人工確認過的時窗。"),
-    errs.length ? el("details", {}, el("summary", {}, "最近錯誤"), el("ul", {}, errs)) : null,
-    lr ? el("p", { class: "meta" }, lr.ok ? `公路局鏡頭清單：${lr.cameras_in_list} 支${(lr.missing || []).length ? `；清單中已找不到：${lr.missing.join("、")}` : ""}` : `公路局鏡頭清單更新失敗：${lr.error}`) : null,
-    el("p", { class: "meta" }, "影像來源：交通部公路局即時影像（政府資料開放授權條款第 1 版）。影像只在本機判讀，不公開。"));
-}
-
+/* ---------- page ---------- */
 function stageText(stages) {
-  const done = Object.entries(stages || {}).filter(([, v]) => v === "calibrated").map(([k]) => FAMILY[k] || k);
-  if (!done.length) return "目前四種景觀都顯示物理指數（0–100），尚未用實際觀測校準，不代表發生機率。";
-  return `已用觀測校準、顯示為機率：${done.join("、")}；其餘仍顯示物理指數。`;
+  const done = Object.entries(stages || {}).filter(([, v]) => v === "calibrated").map(([k]) => ({ FIRE: "火燒雲", SEA: "雲海", GLAZE: "琉璃光" }[k] || k));
+  return done.length ? `已用觀測校準、改顯示機率的景觀：${done.join("、")}。` : "三種景觀目前都顯示物理條件指數。";
 }
 
-function metricsView(m) {
-  const box = document.getElementById("metrics-body");
-  const h = m.health || {};
-  const lab = m.labels || {};
-  const ag = lab.agreement || {};
-  const rows = ["FIRE_SS", "FIRE_SR", "SEA", "GLAZE"].map((ph) => {
-    const g = (m.rollup || {})[ph] || {};
-    const pick = g.live && g.live.all ? ["機率", g.live.all] : g.index && g.index.all ? ["指數/100", g.index.all] : null;
-    if (!pick) return el("tr", {}, el("td", {}, PHEN[ph]), el("td", { colspan: 7, class: "empty" }, "尚無可用標註"));
-    const s = pick[1];
-    return el("tr", {}, el("td", {}, PHEN[ph]), el("td", {}, pick[0]), el("td", {}, s.n_windows), el("td", {}, s.n_pos),
-      el("td", {}, fmt(s.brier)), el("td", {}, fmt(s.bss)), el("td", {}, fmt(s.auc)), el("td", {}, fmt(s.ece)));
-  });
-  const po = m.positive_only || {};
-  const parts = [
-    el("p", {}, `近 7 天每小時管線成功率：${h.hourly_success_7d == null ? "—" : Math.round(h.hourly_success_7d * 100) + "%"}（${h.ok_hours_7d ?? 0}/${h.expected_hours_7d ?? 0} 小時）`),
-    el("p", {}, `近 24 小時 Open-Meteo 加權呼叫：${m.budget ? m.budget.weighted_calls_24h : "—"} / ${m.budget ? m.budget.limit_per_day : "—"}`),
-    el("p", {}, `納入驗證的標註來源：${(lab.allowed_sources || []).map((x) => SRC[x] || x).join("、") || "—"}${ag.trust_unvalidated_judges ? "（已設定信任未驗證的影像判讀）" : ""}`),
-    el("div", { class: "scroll" }, el("table", { class: "metrics left2" },
-      el("thead", {}, el("tr", {}, ["現象", "評估對象", "事件數", "發生", "Brier", "BSS", "AUC", "ECE"].map((t) => el("th", {}, t)))),
-      el("tbody", {}, rows))),
-    el("p", { class: "meta" }, "近 30 天滾動驗證；BSS 以同地點同月份的發生率為基準，大於 0 才代表勝過氣候值。"),
-    el("h3", { class: "sub-h" }, "有沒有發生：事件式回測"),
-    eventTable(m),
-    el("p", { class: "meta" }, "最佳門檻取 PSS（命中率－誤報機率）最高者。「價值」是相對經濟價值：α 為出門成本與錯過損失之比，1 為完美預報、0 為不比只看氣候值好、負值代表照著做反而吃虧。歷史重播用當時已發布的模式預報重算，沒有用到事後資料。"),
-    po.n ? el("p", {}, `只有「有發生」紀錄的照片／回報（${po.n} 筆）：實際發生那天的預測分數，平均排在同地點前後 30 天的第 ${Math.round(po.mean_percentile * 100)} 百分位；${pct(po.share_above_median)} 高於中位數（50% 等於沒有鑑別力）。`) : null,
-    baselineTable(m),
-    sourceView(m),
-    imageryView(m)
-  ];
-  if ((m.review || []).length) {
-    parts.push(el("details", {}, el("summary", {}, `待人工確認（${m.review.length}）`),
-      el("ul", {}, m.review.map((r) => el("li", {}, `${r.site} ${PHEN[r.phenomenon] || r.phenomenon} ${r.target_key}：${r.reason}`)))));
+function header(f) {
+  const when = document.getElementById("when");
+  const alert = document.getElementById("alert");
+  if (f.issue_time) {
+    when.replaceChildren(el("strong", {}, `${md(f.issue_time)} ${hm(f.issue_time)}`), " 發布（台北時間）");
+  } else {
+    when.textContent = "目前沒有已發布的預報";
   }
-  if ((m.notes || []).length) {
-    parts.push(el("details", {}, el("summary", {}, "系統訊息"), el("ul", {}, m.notes.map((n) => el("li", {}, n)))));
+  const lr = f.last_run;
+  // only when the latest hourly run failed after the forecast on show was issued (partial failures: see ops page)
+  const stale = lr && lr.status === "error" && (!f.issue_time || Date.parse(lr.started_at) > Date.parse(f.issue_time));
+  if (stale && Object.keys(lr.failed || {}).length) {
+    const failed = Object.entries(lr.failed).map(([k, v]) => `${k}：${v}`).join("；");
+    alert.textContent = `最近一次每小時執行（${md(lr.started_at)} ${hm(lr.started_at)}）有步驟失敗：${failed}`
+      + (f.issue_time ? "。上方顯示的是最近一次成功發布的預報。" : "。");
+    alert.hidden = false;
   }
-  box.replaceChildren(...parts.filter(Boolean));
+  document.getElementById("stage").textContent = stageText(f.stages);
+  if (f.sources && f.sources.meteoblue) {
+    document.getElementById("credit").replaceChildren("火燒雲另含 ",
+      el("a", { href: "https://www.meteoblue.com/", target: "_blank", rel: "noopener" }, "Weather data by meteoblue"), "。");
+  }
 }
 
 async function getJson(path) {
   const r = await fetch(`${path}?t=${Date.now()}`, { cache: "no-store" });
-  if (!r.ok) throw new Error(`${path} ${r.status}`);
+  if (!r.ok) throw new Error(`${path}：HTTP ${r.status}`);
   return r.json();
 }
 
 async function load() {
+  let f;
   try {
-    const f = await getJson("data/forecast.json");
-    const issued = f.issue_time ? f.issue_time.replace("T", " ").slice(0, 16) : "—";
-    document.getElementById("meta").textContent = `發布 ${issued}（台北時間）・物理模型 ${f.physics_version || "—"}`;
-    document.getElementById("stage").textContent = stageText(f.stages);
-    if (f.sources && f.sources.meteoblue) {
-      document.getElementById("credit").replaceChildren("火燒雲集成另含 ",
-        el("a", { href: "https://www.meteoblue.com/", target: "_blank", rel: "noopener" }, "Weather data by meteoblue"),
-        "（非商業免費 API）。");
-    }
-    const sites = f.sites.map(siteCard);
-    document.getElementById("sites").replaceChildren(...(sites.length ? sites : [el("p", { class: "meta" }, "目前沒有預測。")]));
+    f = await getJson("data/forecast.json");
   } catch (e) {
-    document.getElementById("meta").textContent = `預測資料載入失敗：${e.message}`;
+    document.getElementById("when").textContent = `預報資料讀取失敗（${e.message}）`;
+    return;
   }
-  try {
-    metricsView(await getJson("data/metrics.json"));
-  } catch (e) {
-    document.getElementById("metrics-body").textContent = `驗證資料載入失敗：${e.message}`;
+  f.sites = f.sites || [];
+  NOTES = f.history_notes || {};
+  header(f);
+  swatch(f);
+  picks(f);
+  const shown = new Set(f.sites.map((s) => s.site_id));
+  const keys = f.issue_time ? dayKeys(f) : [];
+  const pages = f.sites.map((s) => sitePage(s, (f.history || {})[s.site_id], keys));
+  for (const s of f.site_list || []) {  // sites without a forecast this round still show their record
+    if (shown.has(s.site_id)) continue;
+    pages.push(sitePage({ ...s, fire: [], sea: [], glaze: [] }, (f.history || {})[s.site_id], keys));
   }
+  document.getElementById("sites").replaceChildren(...pages);
+  accuracy(f);
 }
 
 load();

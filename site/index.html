@@ -3,34 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>火燒雲・雲海・琉璃光 24 小時預測</title>
+<title>天色預報｜火燒雲、雲海、琉璃光</title>
+<meta name="description" content="台灣幾個觀測點接下來 24 小時的火燒雲、雲海、琉璃光條件指數，以及用實際觀測檢查的準確度。">
 <link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <h1>火燒雲・雲海・琉璃光</h1>
-  <p class="sub">每小時更新，預測接下來 24 小時</p>
-  <p id="meta" class="meta">載入中…</p>
-  <p id="stage" class="stage"></p>
+<header class="wrap mast">
+  <div>
+    <h1>天色預報</h1>
+    <p class="lede">火燒雲　雲海　琉璃光　接下來 24 小時</p>
+  </div>
+  <div>
+    <ul class="legend" aria-label="顏色">
+      <li><span class="sw fire"></span>火燒雲</li>
+      <li><span class="sw sea"></span>雲海</li>
+      <li><span class="sw glaze"></span>琉璃光</li>
+    </ul>
+    <p class="when" id="when">讀取中</p>
+  </div>
+  <p class="alert" id="alert" hidden></p>
 </header>
-<main>
-  <section id="sites" aria-live="polite"></section>
-  <section class="panel">
-    <h2>影像判讀、抽查與背景資料</h2>
-    <div id="ops-body"><p class="meta">載入中…</p></div>
+
+<main class="wrap">
+  <section class="swatch" aria-labelledby="swatch-h">
+    <h2 id="swatch-h" class="visually-hidden">各觀測點逐時條件</h2>
+    <div id="swatch"></div>
   </section>
-  <section class="panel">
-    <h2>回測與系統狀態</h2>
-    <div id="metrics-body"><p class="meta">載入中…</p></div>
+
+  <section class="picks" aria-labelledby="picks-h">
+    <h2 id="picks-h">接下來最值得去</h2>
+    <div id="picks"></div>
+  </section>
+
+  <div id="sites"></div>
+
+  <section class="accuracy" aria-labelledby="acc-h">
+    <h2 id="acc-h" class="section-h">準不準</h2>
+    <p class="meta" id="acc-intro"></p>
+    <div id="accuracy"></div>
   </section>
 </main>
-<footer>
-  <p>天氣模式資料：<a href="https://open-meteo.com/">Open-Meteo</a>（CC BY 4.0，含 ECMWF、NOAA GFS、DWD ICON）；氣溶膠：Copernicus Atmosphere Monitoring Service（經 Open-Meteo）。背景資料：交通部中央氣象署開放資料（政府資料開放授權條款第 1 版）。影像判讀：交通部公路局即時影像（政府資料開放授權條款第 1 版），影像不公開。</p>
+
+<footer class="wrap page">
+  <p class="to-ops"><a href="ops.html">影像判讀、抽查與背景資料</a></p>
+  <p id="stage"></p>
+  <p>指數是 0–100 的物理條件分數：越高代表雲況越接近有利組合，不保證發生。用實際觀測校準過的景觀改顯示為機率（%）。</p>
+  <p>天氣模式：<a href="https://open-meteo.com/">Open-Meteo</a>（CC BY 4.0，含 ECMWF、NOAA GFS、DWD ICON），氣溶膠來自 Copernicus Atmosphere Monitoring Service。機場觀測：Iowa Environmental Mesonet 的 METAR 存檔。測站觀測與 WRF：交通部中央氣象署開放資料。鏡頭：交通部公路局即時影像，只在本機判讀，不公開。</p>
   <p id="credit"></p>
-  <p>「指數」是物理條件評分，尚未用實際觀測校準時不代表發生機率。分數越高代表條件越接近有利組合，不保證發生。</p>
 </footer>
 <script src="app.js"></script>
-<script src="ops.js"></script>
 </body>
 </html>

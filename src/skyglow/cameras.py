@@ -16,6 +16,7 @@ import argparse
 import csv
 import html
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -172,6 +173,21 @@ def grab_bytes(settings, cam: dict, now: float, opener=None) -> bytes:
     return out.stdout
 
 
+COMPASS = ("北", "東北", "東", "東南", "南", "西南", "西", "西北")
+
+
+def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Initial bearing from point 1 to point 2, degrees clockwise from north."""
+    p1, p2, dl = math.radians(lat1), math.radians(lat2), math.radians(lon2 - lon1)
+    x = math.sin(dl) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
+
+
+def compass(deg: float) -> str:
+    return COMPASS[int(((deg % 360) + 22.5) // 45) % 8]
+
+
 def candidate_uses(site, score: float | None, mean_v: float | None, sun_alt: float) -> tuple[list[str], str]:
     """Boxes pre-ticked on the approval page, plus a hint. Only a hint: the person decides from the picture."""
     if score is None or mean_v is None:
@@ -192,6 +208,8 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
     dcfg = cfg(settings).get("discovery") or {}
     radius_km = float(radius_km or dcfg.get("radius_km", 8))
     limit = int(limit or dcfg.get("max_candidates_per_site", 12))
+    min_per_site = int(dcfg.get("min_per_site", 3))
+    max_radius = float(dcfg.get("max_radius_km", 40))
     sleep_s = float(dcfg.get("polite_delay_s", 1.0) if sleep_s is None else sleep_s)
     now = now or timeutil.now_ts()
     records = thb_records(settings, opener, force=True)
@@ -209,11 +227,17 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
     thumbs: dict[str, str] = {}
     rows = []
     for name, lat, lon, site in targets:
-        for rec in cctv.nearby(records, lat, lon, radius_km, limit):
+        near = cctv.nearby(records, lat, lon, radius_km, limit)
+        if len(near) < min_per_site:  # a remote site: still show the closest few, with their distance
+            near = cctv.nearby(records, lat, lon, max(max_radius, radius_km), min_per_site)
+        for rec in near:
+            brg = bearing_deg(lat, lon, rec["lat"], rec["lon"])
             row = {"site_id": name, "cctv_id": rec["id"], "distance_km": rec["distance_km"], "road": rec["road"],
                    "mile": rec["mile"], "lat": rec["lat"], "lon": rec["lon"],
+                   "bearing_deg": round(brg), "side": compass(brg),
                    "snapshot_url": rec["snapshot_url"] or "", "stream_url": rec["stream_url"] or "",
-                   "image": "", "sky_score": None, "sun_alt_deg": round(sun.geometric_elevation(rec["lat"], rec["lon"], now), 1),
+                   "image": "", "width": None, "height": None, "bytes": None, "checked_at": int(time.time()),
+                   "sky_score": None, "sun_alt_deg": round(sun.geometric_elevation(rec["lat"], rec["lon"], now), 1),
                    "mean_v": None, "suggested_use": "", "hint": "", "error": ""}
             url = rec["snapshot_url"] or rec["stream_url"]
             try:
@@ -221,6 +245,14 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
                 img = folder / f"{rec['id']}.jpg"
                 img.write_bytes(data)
                 row["image"] = img.name
+                row["bytes"] = len(data)
+                try:
+                    from PIL import Image
+
+                    with Image.open(img) as im:
+                        row["width"], row["height"] = im.size
+                except Exception:
+                    pass
                 if key is not None:
                     thumbs[rec["id"]] = crypto.b64(crypto.encrypt(key, crypto.thumbnail(data, 360)))
                 row["sky_score"] = image_features.sky_score(img)
@@ -246,8 +278,8 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
 
 def write_candidates_json(settings, rows: list[dict], thumbs: dict[str, str], now: int) -> Path:
     """What the web page needs to show candidates: no image URLs to private copies, no raw images."""
-    keys = ("site_id", "cctv_id", "distance_km", "road", "mile", "lat", "lon", "sky_score", "sun_alt_deg", "mean_v",
-            "suggested_use", "hint", "error")
+    keys = ("site_id", "cctv_id", "distance_km", "road", "mile", "lat", "lon", "bearing_deg", "side", "width", "height",
+            "bytes", "checked_at", "sky_score", "sun_alt_deg", "mean_v", "suggested_use", "hint", "error")
     out = [{**{k: r.get(k) for k in keys}, "thumb": thumbs.get(r["cctv_id"])} for r in rows]
     path = settings.home / "camera_candidates.json"
     path.write_text(json.dumps({"generated_at": now, "candidates": out}, ensure_ascii=False), encoding="utf-8")

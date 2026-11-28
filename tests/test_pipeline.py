@@ -47,7 +47,11 @@ def test_hourly_end_to_end(settings, conn, monkeypatch):
             assert sun.geometric_elevation(24.137212, 121.275711, mid) >= -3
             assert e["interval_s"] == 600
     out = publish.build_site(settings)
-    assert (out / "data" / "forecast.json").exists() and (out / "index.html").exists()
+    assert (out / "data" / "forecast.json").exists() and (out / "index.html").exists() and (out / "ops.html").exists()
+    index = (out / "index.html").read_text(encoding="utf-8")
+    ops = (out / "ops.html").read_text(encoding="utf-8")
+    assert 'href="ops.html"' in index and 'src="app.js"' in index and 'src="ops.js"' not in index
+    assert 'href="index.html"' in ops and 'src="ops.js"' in ops
     weights = [r[0] for r in conn.execute("SELECT weight FROM nwp_run ORDER BY fetch_id")]
     run_hourly(settings, conn, monkeypatch, "2026-11-18T10:17:00+08:00")
     assert [r[0] for r in conn.execute("SELECT weight FROM nwp_run ORDER BY fetch_id")] == weights

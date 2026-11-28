@@ -87,6 +87,39 @@ calibration:
   # true = camera judges count before they have been checked against human reports (not recommended:
   # the model would then learn the judge's mistakes). See README 〈影像來源與自動判讀〉.
   trust_unvalidated_judges: false
+  # 實際觀測的「條件」標註（機場 METAR、氣象署測站）也算進驗證；排序在人工回報與鏡頭判讀之後。
+  observation_labels: true
+  # 機率校準不用哪些標註：METAR 只看得到雲況、看不到燒得紅不紅，所以火燒雲的機率要等人工回報或鏡頭判讀；
+  # 雲海、琉璃光的測站條件（雲頂夾在上下兩站之間）可以用來校準。
+  calibration_exclude:
+    FIRE: [obs_metar]
+
+observations:
+  # 日出日落：附近機場 METAR（IEM 全球存檔；AWC 為備援），取最接近太陽事件時刻、前後 45 分鐘內的一筆。
+  # 2026-11-28 實查：IEM 的臺灣站只有 RCTP、RCSS、RCFN、RCMQ、RCNN、RCKH、RCQC 有資料；
+  # 嘉義 RCKU 的存檔停在 2014，花蓮 RCYU 在 AWC 也查無報文（兩者都不對外發布）。
+  # 所以太平雲梯（最近的 RCMQ、RCNN 都在 75 km 外）和武嶺（35 km 外、海拔差 3000 m）不做機場條件比對。
+  metar_stations:
+    bali_ferry: [RCTP, RCSS]        # 桃園機場在八里西南約 23 km，正是冬季日落方向
+    datun: [RCSS, RCTP]             # 松山機場約 12 km
+    sanxiantai: [RCFN]              # 臺東豐年機場約 50 km（偏遠，網頁會註明）
+  airport_elev_m: {RCTP: 33, RCSS: 6, RCFN: 41, RCMQ: 201, RCNN: 17, RCKH: 9}   # IEM 測站資料的標高
+  no_metar_reason:                  # 網頁上和這些觀測點的歷史一起顯示
+    taiping_skybridge: 最近有發布報文的機場（清泉崗、臺南）都在 75 km 外；嘉義機場不對外發布
+    wuling: 最近的機場在 35 km 外、海拔差 3000 m，雲況代表性不夠
+  max_offset_min: 45
+  delay_min: 45                     # 太陽事件後多久才去抓
+  lookback_days: 60
+  split_ft: 6500                    # 這個高度以上的雲才算「高雲」（日落後仍照得到光）
+  midhigh_min: 0.4                  # 高雲至少 SCT（3–4/8）
+  midhigh_max: 0.8                  # 至多 BKN（5–7/8）；OVC 太厚
+  low_max: 0.5                      # 觀測點高度的雲至多 SCT
+  # 雲海、琉璃光：下方測站在雲裡、上方測站在雲外
+  down_rh_min: 96
+  down_vis_km: 2.0
+  up_rh_max: 85
+  station_offset_min: 40
+  quality: 0.5                      # 人工回報是 1.0
 
 labels:
   report_quality: 1.0

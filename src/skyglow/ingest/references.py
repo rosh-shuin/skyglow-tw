@@ -69,7 +69,7 @@ def refresh(settings, transport, notes: list[str], now: float | None = None) -> 
                         "apikey": mb_key})
                     target = _save(folder, stem, body, ctype)
                 except Exception as exc:
-                    notes.append(f"meteoblue image {site.id}: {exc}")
+                    notes.append(f"meteoblue 圖 {site.id}：{exc}")
             if target is not None:
                 images.append({"provider": "meteoblue", "src": f"refs/{target.name}",
                                "link": meteoblue.page_url(site, "week")})
@@ -82,7 +82,7 @@ def refresh(settings, transport, notes: list[str], now: float | None = None) -> 
                     body, ctype = transport.get_bytes(src, None)
                     target = _save(folder, stem, body, ctype)
                 except Exception as exc:
-                    notes.append(f"meteograms image {site.id}: {exc}")
+                    notes.append(f"meteograms 圖 {site.id}：{exc}")
             if target is not None:
                 images.append({"provider": "meteograms", "src": f"refs/{target.name}", "link": "https://meteograms.com/"})
         out[site.id] = images

@@ -8,9 +8,11 @@ sources:
     license: 政府資料開放授權條款-第1版
     attribution: 交通部公路局
     timeout_s: 60
-discovery:
-  radius_km: 8
-  max_candidates_per_site: 12
+discovery:                      # 每天中午自動搜尋一次（discover.yml），結果列在「判讀與資料」頁讓你勾選
+  radius_km: 15
+  max_candidates_per_site: 15
+  min_per_site: 3               # 方圓 radius_km 內不到 3 支時，改列最近的 3 支（最遠 max_radius_km）
+  max_radius_km: 40
   polite_delay_s: 1.0
 capture:
   intervals_s: {FIRE: 120, SEA: 600, GLAZE: 900}

@@ -141,6 +141,12 @@ def test_discover_approve_and_capture(settings, conn):
     assert "SEA" in first["suggested_use"] and "FIRE_SR" in first["suggested_use"]
     dark = next(r for r in rows if r["cctv_id"] == "CCTV-26-014A-032-001")
     assert float(dark["sky_score"]) < 0.1 and dark["suggested_use"] == "" and "全黑" in dark["hint"]
+    cand = json.loads(open(out["json"], encoding="utf-8").read())["candidates"]
+    c0 = next(c for c in cand if c["cctv_id"] == first["cctv_id"])
+    assert c0["side"] in cameras.COMPASS and 0 <= c0["bearing_deg"] < 360 and c0["width"] > 0 and c0["bytes"] > 0
+    # a site with no camera inside the radius still gets the closest few, with their distance
+    far = cameras.discover(settings, ["wuling"], None, 0.1, 12, web, now, sleep_s=0)
+    assert far["candidates"] == 3
     page = open(out["html"], encoding="utf-8").read()
     assert "python -m skyglow.cameras approve" in page and "CCTV-26-014A-041-001" in page
     assert 'value="GLAZE"' not in page  # 武嶺沒有設定琉璃光，不提供這個選項
@@ -230,7 +236,7 @@ def test_rule_judges_sea_fog_and_glaze(settings, conn, tmp_path, camera_history)
     assert lab[glz]["source"] == "webcam_glaze" and lab[glz]["occurred"] == 1
     assert lab[sea]["quality"] == pytest.approx(0.3)
     allowed, ag = backtest.allowed_sources(conn, settings.scoring["calibration"])
-    assert allowed == ["report"] and ag["by_source"]["webcam_sea"]["n"] == 0
+    assert [x for x in allowed if x.startswith("webcam")] == [] and ag["by_source"]["webcam_sea"]["n"] == 0
 
 
 def test_judges_learn_from_spot_checks_and_unlock(settings, conn, tmp_path, camera_history):
@@ -260,9 +266,15 @@ def test_judges_learn_from_spot_checks_and_unlock(settings, conn, tmp_path, came
 
 def test_trust_switch_and_too_few_checks(settings, conn):
     cfg = dict(settings.scoring["calibration"])
-    assert backtest.allowed_sources(conn, cfg)[0] == ["report"]
+    assert backtest.allowed_sources(conn, cfg)[0] == ["report", "obs_station", "obs_metar"]
     cfg["trust_unvalidated_judges"] = True
-    assert backtest.allowed_sources(conn, cfg)[0] == ["report", "webcam", "webcam_sea", "webcam_glaze"]
+    assert backtest.allowed_sources(conn, cfg)[0] == ["report", "webcam", "webcam_sea", "webcam_glaze", "obs_station",
+                                                      "obs_metar"]
+    cfg["observation_labels"] = False
+    assert "obs_metar" not in backtest.allowed_sources(conn, cfg)[0]
+    cfg = dict(settings.scoring["calibration"])
+    assert "obs_metar" not in backtest.calibration_sources(conn, cfg, "FIRE")
+    assert "obs_station" in backtest.calibration_sources(conn, cfg, "SEA")
 
 
 def test_feature_definitions_match_legacy_fire_stats(tmp_path):
@@ -291,3 +303,27 @@ def test_retention_thins_unchecked_windows_only(settings, conn, tmp_path):
     left = {r["window_id"]: r["n"] for r in conn.execute("SELECT window_id, COUNT(*) AS n FROM frame GROUP BY window_id")}
     assert left == {w1: 3, w2: 6}
     assert sum(1 for p in tmp_path.glob("cam_b_*")) == 9
+
+
+def test_bearing_and_compass():
+    assert cameras.compass(cameras.bearing_deg(25.0, 121.0, 25.1, 121.0)) == "北"
+    assert cameras.compass(cameras.bearing_deg(25.0, 121.0, 25.0, 121.1)) == "東"
+    assert cameras.compass(cameras.bearing_deg(25.0, 121.0, 24.9, 120.9)) == "西南"
+
+
+
+def test_hand_checked_shortlist_is_published(settings):
+    """config/camera_shortlist.yaml (the views opened on 2026-11-28) reaches the ops page with approval state."""
+    from skyglow import publish
+
+    sl = publish.camera_shortlist(settings)
+    cams = sl["cameras"]
+    assert sl["checked_at"] == "2026-11-28 16:05" and len(cams) == 19
+    by_id = {c["id"]: c for c in cams}
+    assert by_id["CCTV-12-0610-002-001"]["verdict"] == "推薦" and by_id["CCTV-12-0610-002-001"]["use"] == ["FIRE_SS"]
+    assert by_id["CCTV-26-014A-031-001"]["approved"] is True  # the 武嶺亭 camera configured in cameras.yaml
+    assert by_id["dY2cRNr5Buw"]["kind"] == "stream" and by_id["dY2cRNr5Buw"]["url"].startswith("https://www.youtube.com/")
+    # no cached highway list in a fresh home: no snapshot links are made up
+    assert all(c.get("snapshot_url") is None and c.get("in_list") is None for c in cams if c["kind"] == "thb")
+    sites = {s.id for s in settings.sites}
+    assert {c["site_id"] for c in cams} <= sites

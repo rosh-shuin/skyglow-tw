@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import random
 
 from datetime import date, datetime, timedelta
 
@@ -13,8 +15,12 @@ from ..windows import FIRE, make_id
 from . import events, metrics
 
 LEAD_BUCKETS = (("0-6", 0.0, 6.0), ("6-12", 6.0, 12.0), ("12-24", 12.0, 24.5))
-PRIORITY = {"report": 0, "webcam": 1, "webcam_sea": 1, "webcam_glaze": 1}
+PRIORITY = {"report": 0, "webcam": 1, "webcam_sea": 1, "webcam_glaze": 1, "obs_station": 2, "obs_metar": 3}
 AUTO_SOURCES = ("webcam", "webcam_sea", "webcam_glaze")
+OBS_SOURCES = ("obs_station", "obs_metar")  # observed conditions (label.conditions), not sightings
+OBS_FOR = {"webcam": "obs_metar", "webcam_sea": "obs_station", "webcam_glaze": "obs_station"}
+FAM_ZH = {"FIRE": "火燒雲", "SEA": "雲海", "GLAZE": "琉璃光"}  # wording for system notes on the ops page
+SRC_ZH = {"obs_metar": "機場 METAR ", "obs_station": "測站", "webcam": "影像", "report": "回報"}
 
 
 def label_agreement(conn) -> dict:
@@ -27,11 +33,21 @@ def label_agreement(conn) -> dict:
     for src in AUTO_SOURCES:
         pairs = [(v["report"], v[src]) for v in by.values() if "report" in v and src in v]
         out[src] = {"n": len(pairs), "rate": sum(1 for a, b in pairs if a == b) / len(pairs) if pairs else None}
+    # The camera judges against observed conditions too: shown for information, it does not let a judge in.
+    obs: dict[str, dict] = {}
+    for r in conn.execute("SELECT window_id, source, occurred FROM label WHERE positive_only=0 AND source IN (?,?,?,?,?)",
+                          AUTO_SOURCES + OBS_SOURCES):
+        obs.setdefault(r["window_id"], {})[r["source"]] = r["occurred"]
+    for src, ref in OBS_FOR.items():
+        pairs = [(v[ref], v[src]) for v in obs.values() if ref in v and src in v]
+        out[src]["obs"] = {"source": ref, "n": len(pairs),
+                           "rate": sum(1 for a, b in pairs if a == b) / len(pairs) if pairs else None}
     return {"n": out["webcam"]["n"], "rate": out["webcam"]["rate"], "by_source": out}
 
 
 def allowed_sources(conn, cfg: dict) -> tuple[list[str], dict]:
-    """Human reports always count; each camera judge only after agreeing with them (or if the user opts out)."""
+    """Human reports always count; each camera judge only after agreeing with them (or if the user opts out);
+    observed-condition labels count unless `observation_labels` is false (they rank below sightings)."""
     ag = label_agreement(conn)
     trust = bool(cfg.get("trust_unvalidated_judges", False))
     src = ["report"]
@@ -39,8 +55,18 @@ def allowed_sources(conn, cfg: dict) -> tuple[list[str], dict]:
         if trust or (a["n"] >= cfg["label_agreement_min_n"] and a["rate"] is not None
                      and a["rate"] >= cfg["label_agreement_min"]):
             src.append(name)
+    if cfg.get("observation_labels", True):
+        src.extend(OBS_SOURCES)
     ag["trust_unvalidated_judges"] = trust
     return src, ag
+
+
+def calibration_sources(conn, cfg: dict, family: str) -> list[str]:
+    """Sources a family's probability may be fitted on: a METAR shows the cloud setting, not the glow, so by
+    default the fire family keeps showing its index until sightings (reports, checked camera judges) exist."""
+    allowed, _ = allowed_sources(conn, cfg)
+    skip = set((cfg.get("calibration_exclude") or {}).get(family) or [])
+    return [s for s in allowed if s not in skip]
 
 
 def best_labels(conn, allowed: list[str]) -> dict:
@@ -126,11 +152,13 @@ def evaluate(rows: list[dict], probs: list[float], detail: bool = False) -> dict
     s["n_windows"] = len(wins)
     s["n_pos"] = sum(wins.values())
     s["peak_err_med_min"] = timing.get("median_err_min")
+    src: dict[str, str] = {r["window_id"]: r.get("label_source") for r in rows}
+    s["sources"] = {k: sum(1 for v in src.values() if v == k) for k in sorted({v for v in src.values() if v})}
     return s
 
 
 def _store(conn, date: str, name: str, version: str, bucket: str, s: dict, now: int) -> None:
-    extra = {k: s[k] for k in ("events", "timing", "strong") if k in s}
+    extra = {k: s[k] for k in ("events", "timing", "strong", "sources") if k in s}
     conn.execute(
         """INSERT OR REPLACE INTO metric_rollup(date, phenomenon, model_version, lead_bucket, n, n_windows,
         n_pos, brier, brier_clim, bss, logloss, auc, pr_auc, ece, peak_err_med_min, hit_precision,
@@ -276,7 +304,7 @@ def positive_only(conn, now: int, span_days: int = 30) -> dict:
 
 def consider_challenger(conn, settings, family: str, now: int, notes: list[str]) -> str | None:
     cfg = settings.scoring["calibration"]
-    allowed, _ = allowed_sources(conn, cfg)
+    allowed = calibration_sources(conn, cfg, family)
     rows = dataset(conn, cfg["families"][family], allowed, min_lead=cfg["min_lead_hours"])
     half_life = float(cfg["half_life_days"]) * 86400.0
     for r in rows:
@@ -284,14 +312,18 @@ def consider_challenger(conn, settings, family: str, now: int, notes: list[str])
     wins = {r["window_id"]: r["y"] for r in rows}
     n_win, n_pos = len(wins), sum(wins.values())
     if n_win < cfg["min_windows"] or n_pos < cfg["min_positives"] or n_win - n_pos < cfg["min_positives"]:
-        notes.append(f"{family}: {n_win} labeled windows ({n_pos} positive); calibration not started")
+        skipped = sorted(set((cfg.get("calibration_exclude") or {}).get(family) or []))
+        notes.append(f"{FAM_ZH.get(family, family)}：機率校準需要 {cfg['min_windows']} 個有標註的事件窗"
+                     f"（發生與沒發生各至少 {cfg['min_positives']} 個），目前 {n_win} 個、發生 {n_pos} 次；"
+                     f"在那之前頁面顯示指數與觀測比對"
+                     + (f"；{'、'.join(SRC_ZH.get(s, s) for s in skipped)}標註只比對、不拿來校準" if skipped else ""))
         return None
     names = calibrate.feature_names(family, [r["site_type"] for r in rows])
     oos = calibrate.rolling_oos(rows, names, cfg["ridge"])
     names, oos, aux_summary = background_variant(rows, names, oos, cfg)
     test = [r for r in rows if (r["issue_time"], r["window_id"]) in oos]
     if not test:
-        notes.append(f"{family}: no out-of-sample predictions yet")
+        notes.append(f"{FAM_ZH.get(family, family)}：還沒有樣本外預測可以比較")
         return None
     champ = registry.champion(conn, family)
     cal = Calibrator(champ)
@@ -336,9 +368,9 @@ def consider_challenger(conn, settings, family: str, now: int, notes: list[str])
                              "n": n_win, "pos": n_pos})
     if promote:
         registry.promote(conn, family, version, now)
-        notes.append(f"{family}: promoted {version}")
+        notes.append(f"{FAM_ZH.get(family, family)}：新模型 {version} 上線")
     else:
-        notes.append(f"{family}: challenger {version} kept as challenger")
+        notes.append(f"{FAM_ZH.get(family, family)}：挑戰者 {version} 未達上線條件，繼續觀察")
     conn.commit()
     return version if promote else None
 
@@ -390,7 +422,7 @@ def check_rollback(conn, settings, family: str, now: int, notes: list[str]) -> b
         return False
     versions = {r["model_version"] for r in conn.execute("SELECT model_version, params FROM model_registry WHERE family=?", (family,))
                 if (db.loads(r["params"]) or {}).get("anchor") == cal.anchor}
-    allowed, _ = allowed_sources(conn, cfg)
+    allowed = calibration_sources(conn, cfg, family)
     rows = [r for r in dataset(conn, cfg["families"][family], allowed)
             if r["issue_time"] >= anchor["promoted_at"] and r["calib_version"] in versions and r["p"] is not None]
     if len({r["window_id"] for r in rows}) < cfg["rollback_min_windows"]:
@@ -403,7 +435,7 @@ def check_rollback(conn, settings, family: str, now: int, notes: list[str]) -> b
         return False
     registry.promote(conn, family, prev["model_version"], now)
     conn.commit()
-    notes.append(f"{family}: rolled back to {prev['model_version']} (live Brier {live:.3f} vs {base:.3f})")
+    notes.append(f"{FAM_ZH.get(family, family)}：退回 {prev['model_version']}（上線後 Brier {live:.3f}，舊版 {base:.3f}）")
     return True
 
 
@@ -414,13 +446,13 @@ def online_update(conn, settings, now: int, notes: list[str]) -> int:
     if not new:
         return 0
     wids = {r["window_id"] for r in new}
-    allowed, _ = allowed_sources(conn, cfg)
     n = 0
     for fam, phens in cfg["families"].items():
         champ = registry.champion(conn, fam)
         cal = Calibrator(champ)
         if not cal.calibrated:
             continue
+        allowed = calibration_sources(conn, cfg, fam)
         rows = [r for r in dataset(conn, phens, allowed, min_lead=cfg["min_lead_hours"]) if r["window_id"] in wids]
         if not rows:
             continue
@@ -430,7 +462,7 @@ def online_update(conn, settings, now: int, notes: list[str]) -> int:
         registry.register(conn, version, fam, "logistic", {"names": cal.names, "beta": beta, "anchor": cal.anchor},
                           now, status="champion", metrics=db.loads(champ["metrics"]), parent=champ["model_version"])
         registry.promote(conn, fam, version, now)
-        notes.append(f"{fam}: online update {version} from {len({r['window_id'] for r in rows})} windows")
+        notes.append(f"{FAM_ZH.get(fam, fam)}：用 {len({r['window_id'] for r in rows})} 個事件窗線上更新，版本 {version}")
         n += 1
     db.set_meta(conn, "online_label_ts", max(r["created_at"] for r in new))
     conn.commit()
@@ -476,7 +508,7 @@ def review_queue(conn, settings, now: int) -> list[dict]:
             reason = "影像判讀與預測差距大" if gap > 0.6 else "請確認影像判讀"
         else:
             prio = 1.0 - abs(p - 0.5) * 2.0
-            reason = "預測最不確定" if pred["p"] is not None else "指數居中（尚未校準）"
+            reason = "預測最不確定" if pred["p"] is not None else "指數落在中段，最拿不準"
         items.append({"window_id": w["window_id"], "site_id": w["site_id"], "site": w["name"],
                       "phenomenon": w["phenomenon"], "target_key": w["target_key"],
                       "start": timeutil.iso_local(w["start_ts"]), "p": round(p, 3),
@@ -497,5 +529,140 @@ def health(conn, now: int) -> dict:
     rows = conn.execute("SELECT started_at, status FROM run_log WHERE kind='hourly' AND started_at>=?",
                         (now - 7 * 86400,)).fetchall()
     ok = {timeutil.floor_hour(r["started_at"]) for r in rows if r["status"] in ("ok", "partial", "running")}
-    expected = min(168, int((now - max(first, now - 7 * 86400)) // 3600) + 1)
+    expected = max(1, min(168, int((now - max(first, now - 7 * 86400)) // 3600) + 1))
     return {"hourly_success_7d": min(1.0, len(ok) / expected), "ok_hours_7d": len(ok), "expected_hours_7d": expected}
+
+
+def _latest_rows(rows: list[dict]) -> list[dict]:
+    """One row per window: the last prediction issued before it started."""
+    best: dict[str, dict] = {}
+    for r in rows:
+        cur = best.get(r["window_id"])
+        if cur is None or r["issue_time"] > cur["issue_time"]:
+            best[r["window_id"]] = r
+    return list(best.values())
+
+
+BINS = ((0, 30), (30, 60), (60, 101))
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> list[float] | None:
+    """95% interval of a rate k/n (Wilson); honest for the small counts these tables start with."""
+    if n <= 0:
+        return None
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return [round(max(0.0, c - h), 3), round(min(1.0, c + h), 3)]
+
+
+def auc_interval(scores: list[float], y: list[int], n: int = 1000, seed: int = 11) -> list[float] | None:
+    """Bootstrap 95% interval of the AUC (resampling windows)."""
+    if len(set(y)) < 2:
+        return None
+    rng = random.Random(seed)
+    idx = list(range(len(y)))
+    vals = []
+    for _ in range(n):
+        pick = [rng.choice(idx) for _ in idx]
+        yy = [y[i] for i in pick]
+        if len(set(yy)) < 2:
+            continue
+        a = metrics.auc([scores[i] for i in pick], yy, [1.0] * len(pick))
+        if a is not None:
+            vals.append(a)
+    if len(vals) < n // 2:
+        return None
+    vals.sort()
+    return [round(vals[int(0.025 * len(vals))], 3), round(vals[int(0.975 * len(vals)) - 1], 3)]
+
+
+def condition_bins(conn, settings, now: int, days: int = 90) -> dict:
+    """How often the observations confirmed each band of the index: the plainest test of whether a higher index
+    means better odds. One row per window (its last forecast before it started), per family and label source."""
+    cfg = settings.scoring["calibration"]
+    allowed, _ = allowed_sources(conn, cfg)
+    out: dict = {"days": days, "bins": [list(b) for b in BINS], "families": {}}
+    for fam, phens in cfg["families"].items():
+        rows = [r for r in _latest_rows(dataset(conn, phens, allowed, since=now - days * 86400))
+                if r["score"] is not None]
+        if not rows:
+            continue
+        fam_out: dict = {}
+        for src in sorted({r["label_source"] for r in rows}):
+            sel = [r for r in rows if r["label_source"] == src]
+            bins = []
+            for lo, hi in BINS:
+                b = [r for r in sel if lo <= r["score"] < hi]
+                k = sum(r["y"] for r in b)
+                bins.append({"n": len(b), "occurred": k, "rate": round(k / len(b), 3) if b else None,
+                             "ci": wilson(k, len(b))})
+            y = [r["y"] for r in sel]
+            sc = [r["score"] / 100.0 for r in sel]
+            a = metrics.auc(sc, y, [1.0] * len(sel))
+            fam_out[src] = {"n": len(sel), "occurred": sum(y), "bins": bins,
+                            "rate": round(sum(y) / len(sel), 3), "auc": round(a, 3) if a is not None else None,
+                            "auc_ci": auc_interval(sc, y),
+                            "sites": {sid: {"n": sum(1 for r in sel if r["site_id"] == sid),
+                                            "occurred": sum(r["y"] for r in sel if r["site_id"] == sid)}
+                                      for sid in sorted({r["site_id"] for r in sel})},
+                            "first": timeutil.iso_local(min(r["ref_ts"] for r in sel)),
+                            "last": timeutil.iso_local(max(r["ref_ts"] for r in sel)),
+                            "origins": {o: sum(1 for r in sel if r["origin"] == o) for o in sorted({r["origin"] for r in sel})}}
+        out["families"][fam] = fam_out
+    db.set_meta(conn, "condition_bins", db.dumps(out))
+    conn.commit()
+    return out
+
+
+def aux_summary(conn, settings, now: int, days: int = 90) -> dict:
+    """Background features against the labels, before any model uses them: for each feature, how often conditions
+    occurred when it was in its upper half versus its lower half (windows that had the feature)."""
+    from ..features import background as aux
+
+    cfg = settings.scoring["calibration"]
+    allowed, _ = allowed_sources(conn, cfg)
+    out: dict = {}
+    for fam, phens in cfg["families"].items():
+        rows = _latest_rows(dataset(conn, phens, allowed, since=now - days * 86400))
+        feats = {}
+        for name in aux.NAMES:
+            if name.endswith("_missing"):
+                continue
+            pairs = [(r["aux"].get(name), r["y"]) for r in rows
+                     if r["aux"].get(name) is not None and not r["aux"].get("cwa_missing" if name.startswith("cwa") else "obs_missing", 1.0)]
+            if not pairs:
+                feats[name] = {"n": 0}
+                continue
+            vals = sorted(v for v, _ in pairs)
+            mid = vals[len(vals) // 2]
+            hi = [y for v, y in pairs if v >= mid]
+            lo = [y for v, y in pairs if v < mid]
+            feats[name] = {"n": len(pairs), "split": round(mid, 3),
+                           "rate_high": round(sum(hi) / len(hi), 3) if hi else None, "n_high": len(hi),
+                           "rate_low": round(sum(lo) / len(lo), 3) if lo else None, "n_low": len(lo)}
+        out[fam] = {"windows": len(rows), "features": feats}
+    db.set_meta(conn, "aux_eval", db.dumps(out))
+    conn.commit()
+    return out
+
+
+def calibration_progress(conn, settings) -> dict:
+    """How far each family's probability fit is from starting: labelled windows usable for fitting, by outcome and
+    source, against the thresholds in `calibration` (the same selection `consider_challenger` uses)."""
+    cfg = settings.scoring["calibration"]
+    out = {}
+    for fam, phens in cfg["families"].items():
+        allowed = calibration_sources(conn, cfg, fam)
+        rows = dataset(conn, phens, allowed, min_lead=cfg["min_lead_hours"])
+        wins: dict[str, tuple[int, str]] = {r["window_id"]: (r["y"], r["label_source"]) for r in rows}
+        pos = sum(y for y, _ in wins.values())
+        by_src: dict[str, int] = {}
+        for _, src in wins.values():
+            by_src[src] = by_src.get(src, 0) + 1
+        out[fam] = {"windows": len(wins), "occurred": pos, "not_occurred": len(wins) - pos,
+                    "need_windows": int(cfg["min_windows"]), "need_each": int(cfg["min_positives"]),
+                    "sources": by_src, "excluded": sorted(set((cfg.get("calibration_exclude") or {}).get(fam) or []))}
+    return out
+

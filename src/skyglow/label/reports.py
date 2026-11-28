@@ -15,19 +15,19 @@ def parse_row(row: dict, site_ids: set[str]) -> dict:
     phen = (row.get("phenomenon") or "").strip().upper()
     day = (row.get("date") or "").strip()
     if site_id not in site_ids:
-        raise ValueError(f"unknown site_id {site_id!r}")
+        raise ValueError(f"沒有這個地點 {site_id!r}")
     if phen not in PHENOMENA:
-        raise ValueError(f"unknown phenomenon {phen!r}")
+        raise ValueError(f"沒有這個現象 {phen!r}")
     timeutil.parse_iso(f"{day}T00:00")
     grade = int((row.get("grade") or "").strip())
     if not 0 <= grade <= 3:
-        raise ValueError("grade must be 0-3")
+        raise ValueError("grade 要是 0–3")
     if phen in FIRE:
         key = day
     else:
         hour = int((row.get("hour") or "").strip())
         if not 0 <= hour <= 23:
-            raise ValueError("hour must be 0-23")
+            raise ValueError("hour 要是 0–23")
         key = f"{day}T{hour:02d}"
     peak = (row.get("peak_time") or "").strip()
     return {
@@ -56,7 +56,7 @@ def import_csv(conn, path: Path, site_ids: set[str], now: int, quality: float) -
             try:
                 d = parse_row(row, site_ids)
             except (ValueError, TypeError) as exc:
-                errors.append(f"reports.csv line {line}: {exc}")
+                errors.append(f"reports.csv 第 {line} 行：{exc}")
                 continue
             old = conn.execute("SELECT occurred, grade, peak_ts, positive_only, note FROM label WHERE window_id=? AND source='report'",
                                (d["window_id"],)).fetchone()
