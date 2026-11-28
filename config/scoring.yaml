@@ -1,0 +1,128 @@
+fire:
+  window_sunset_min: [-20, 30]
+  window_sunrise_min: [-30, 20]
+  capture_baseline_min: 30
+  peak_offset_deg: 0.7
+  peak_pad_min: 3
+  block_height_km: 1.0
+  mid_height_km: 5.5
+  high_height_km: 9.5
+  canvas_distances_km: [0, 50, 100]
+  canvas_weights: [0.5, 0.3, 0.2]
+  canvas_curve: [[0.05, 0.0], [0.30, 1.0], [0.70, 1.0], [1.00, 0.25]]
+  saturated_rh: 95
+  thick_levels: [700, 600, 500, 400, 300]
+  thick_max_layers: 3
+  thick_factor: 0.5
+  path_low_top_km: 2.0
+  path_steps: 5
+  path_scale_km: 50
+  path_missing_value: 0.6
+  rain_mm: 0.5
+  rain_factor: 0.3
+  rain_full_mm: 1.0
+  overhead_gamma: 1.0
+  elevated_min_m: 300
+  clarity:
+    aod: [0.2, 0.8, 0.4]
+    pm25: [15, 75, 0.5]
+    rh2m: [75, 95, 0.6]
+    floor: 0.2
+  geom:
+    outside_view_factor: 0.3
+    horizon_limit_deg: 2.0
+    horizon_factor: 0.7
+  exponents: {canvas: 1.0, path: 1.0, overhead: 1.0, clarity: 1.0, geom: 1.0}
+
+sea:
+  slot_hours: [20, 21, 22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  saturated_rh: 95
+  layer: [92, 2]
+  top_low: [50, 50]
+  top_high: [800, 300]
+  inversion: [-3.0, 1.0]
+  wind: [7.0, 1.5]
+  view: [80, 5]
+
+glaze:
+  sun_alt_max: -12
+  dark: [-12, -18, 0.8]
+  thick_low: [150, 50]
+  thick_high: [1500, 300]
+  default_light_index: 0.5
+
+ensemble:
+  confidence_std: [10, 20]
+  weight_tau: 0.02
+  weight_min_windows: 30
+  weight_days: 60
+  shadow_min_windows: 30        # 背景成員（meteoblue、氣象署 WRF）至少要有幾個已標註窗，才判斷能不能納入分數
+
+calibration:
+  aux:
+    enabled: true               # 試驗把氣象署鄉鎮預報與測站觀測當成校準特徵
+    min_windows: 100            # 有背景資料的已標註窗至少幾個才開始比較
+  families:
+    FIRE: [FIRE_SS, FIRE_SR]
+    SEA: [SEA]
+    GLAZE: [GLAZE]
+  min_windows: 150
+  min_positives: 30
+  half_life_days: 180
+  ridge: 1.0
+  min_lead_hours: 1
+  online_lr: 0.02
+  first_promote_min_windows: 60
+  promote_min_windows: 200
+  bootstrap: 1000
+  max_lead_bucket_worse: 0.005
+  max_ece_worse: 0.01
+  publish_max_ece: 0.05
+  rollback_days: 7
+  rollback_min_windows: 20
+  rollback_margin: 0.01
+  challenger_weekday: 6
+  label_agreement_min: 0.85
+  label_agreement_min_n: 20
+  # true = camera judges count before they have been checked against human reports (not recommended:
+  # the model would then learn the judge's mistakes). See README 〈影像來源與自動判讀〉.
+  trust_unvalidated_judges: false
+
+labels:
+  report_quality: 1.0
+  webcam_quality: 0.7
+  delay_min: 30
+  min_frames: 5
+  fire_grade_thresholds: [0.03, 0.10, 0.25]
+  fire_min_colorfulness_gain: 5.0
+  min_mean_v: 0.04
+  min_frames_hourly: 3          # 雲海／琉璃光：每個逐時事件窗至少幾張
+  baseline_days: 30             # 每支鏡頭「平常樣子」取近幾天
+  baseline_min_frames: 30       # 基準至少幾張才開始判讀
+  rule_quality: 0.3             # 暫定規則產生的標註品質
+  relabel_days: 30              # 每晚用最新判讀器重判近幾天
+  judge_min_windows: 20         # 每支鏡頭至少幾個人工確認過的事件窗才學習
+  judge_min_per_class: 5
+  judge_ridge: 1.0
+  judge_min_accuracy: 0.85
+  rules:                        # 暫定門檻（假設值），學到判讀器後即被取代
+    sea:
+      min_signal: 3.0           # 下方區域「更白」減「更平滑」的 z 分數
+      strong_signal: 5.0
+      max_fog_share: 0.5        # 超過一半畫面像在雲裡，判定為起霧而非雲海
+      fog_max_sky_sat: 0.12     # 「在雲裡」：連天空區都灰白（飽和度低於此值）
+    glaze:
+      min_signal: 3.0           # 夜間下方區域亮度 z 分數（扣掉點光源）
+      strong_signal: 5.0
+
+learning:
+  delta_min_events: 10
+  delta_days: 90
+  delta_bounds: [0.0, 3.0]
+  psi_threshold: 0.25
+  review_size: 10
+  frames_retention_days: 365
+  frames_full_days: 30          # 超過 30 天、未經人工確認的事件窗，每支鏡頭只留 3 張關鍵影像
+  thumb_days: 14                # 加密縮圖保留天數（只有設定 SKYGLOW_VIEW_KEY 才會產生）
+  obs_days: 14                  # 氣象署測站觀測保留天數（只用來算當下的背景特徵）
+  backups_keep: 7

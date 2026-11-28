@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>火燒雲・雲海・琉璃光 24 小時預測</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>火燒雲・雲海・琉璃光</h1>
+  <p class="sub">每小時更新，預測接下來 24 小時</p>
+  <p id="meta" class="meta">載入中…</p>
+  <p id="stage" class="stage"></p>
+</header>
+<main>
+  <section id="sites" aria-live="polite"></section>
+  <section class="panel">
+    <h2>影像判讀、抽查與背景資料</h2>
+    <div id="ops-body"><p class="meta">載入中…</p></div>
+  </section>
+  <section class="panel">
+    <h2>回測與系統狀態</h2>
+    <div id="metrics-body"><p class="meta">載入中…</p></div>
+  </section>
+</main>
+<footer>
+  <p>天氣模式資料：<a href="https://open-meteo.com/">Open-Meteo</a>（CC BY 4.0，含 ECMWF、NOAA GFS、DWD ICON）；氣溶膠：Copernicus Atmosphere Monitoring Service（經 Open-Meteo）。背景資料：交通部中央氣象署開放資料（政府資料開放授權條款第 1 版）。影像判讀：交通部公路局即時影像（政府資料開放授權條款第 1 版），影像不公開。</p>
+  <p id="credit"></p>
+  <p>「指數」是物理條件評分，尚未用實際觀測校準時不代表發生機率。分數越高代表條件越接近有利組合，不保證發生。</p>
+</footer>
+<script src="app.js"></script>
+<script src="ops.js"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+sites:
+  - id: bali_ferry
+    name: 八里左岸（渡船頭）
+    lat: 25.158831
+    lon: 121.435192
+    elev_m: 0
+    type: coast_west
+    phenomena: [FIRE_SS]
+    view_az: [200, 330]
+    horizon_deg: 0
+    light_index: null
+    enabled: true
+    source: https://en.wikivoyage.org/wiki/Bali_District
+    notes: 座標取自 Wikivoyage 條目；海拔、視野方位、地平線仰角為初始假設
+
+  - id: sanxiantai
+    name: 三仙台
+    lat: 23.1247713
+    lon: 121.416521
+    elev_m: 0
+    type: coast_east
+    phenomena: [FIRE_SR]
+    view_az: [45, 135]
+    horizon_deg: 0
+    light_index: null
+    enabled: true
+    source: https://en.wikipedia.org/wiki/Sanxiantai
+    notes: 座標取自維基百科；海拔、視野方位、地平線仰角為初始假設
+
+  - id: taiping_skybridge
+    name: 太平雲梯
+    lat: 23.5599
+    lon: 120.5978
+    elev_m: 1000
+    type: mountain
+    phenomena: [FIRE_SS, SEA, GLAZE]
+    view_az: [200, 320]
+    horizon_deg: 0
+    light_index: 0.5
+    enabled: true
+    source: https://en.wikipedia.org/wiki/Taiping_Sky_Bridge
+    notes: 座標與海拔取自維基百科；視野方位與燈光指數為初始假設
+
+  - id: wuling
+    name: 合歡山武嶺
+    lat: 24.137212
+    lon: 121.275711
+    elev_m: 3275
+    type: mountain
+    phenomena: [FIRE_SR, FIRE_SS, SEA]
+    view_az: [0, 360]
+    horizon_deg: 0
+    light_index: null
+    enabled: true
+    source: https://en.wikipedia.org/wiki/Wuling_(mountain_pass)
+    notes: 座標與海拔取自維基百科；地平線仰角待以 DEM 計算
+
+  - id: datun
+    name: 大屯山主峰
+    lat: 25.17611
+    lon: 121.52139
+    elev_m: 1092
+    type: mountain
+    phenomena: [FIRE_SS, SEA, GLAZE]
+    view_az: [0, 360]
+    horizon_deg: 0
+    light_index: 0.9
+    enabled: true
+    source: https://en.wikipedia.org/wiki/Datun_Mountain
+    notes: 座標與海拔取自維基百科；燈光指數為初始假設，待以 VIIRS 夜光計算
+
+  - id: eryanping
+    name: 二延平步道觀雲平台
+    lat: null
+    lon: null
+    elev_m: 1300
+    type: mountain
+    phenomena: [FIRE_SS, SEA, GLAZE]
+    view_az: [200, 320]
+    horizon_deg: 0
+    light_index: 0.5
+    enabled: false
+    source: https://www.taiwannews.com.tw/zh/news/4492404
+    notes: 官方資料為阿里山公路約 52.9K、海拔約 1,200–1,400 m；平台座標未查證，填入經緯度後再啟用

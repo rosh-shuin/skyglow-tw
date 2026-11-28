@@ -1,0 +1,123 @@
+forecast_api: https://api.open-meteo.com/v1/forecast
+single_runs_api: https://single-runs-api.open-meteo.com/v1/forecast
+air_quality_api: https://air-quality-api.open-meteo.com/v1/air-quality
+
+meta_url_template: https://api.open-meteo.com/data/{model}/static/meta.json
+meta_ids:
+  ecmwf_ifs025: [ecmwf_ifs025]
+  ncep_gfs_seamless: [ncep_gfs025]
+  dwd_icon_seamless: [dwd_icon, dwd_icon_global_native]
+
+models:
+  - id: ecmwf_ifs025
+    weight: 1.0
+  - id: ncep_gfs_seamless
+    weight: 1.0
+  - id: dwd_icon_seamless
+    weight: 1.0
+
+forecast_days: 3
+horizon_hours: 24
+nwp_refresh_hours: 3
+aq_refresh_hours: 12
+max_data_age_hours: 12
+locations_per_request: 100
+retention_days: 30
+preflight_max_age_hours: 24
+preflight_min_span_hours: 24
+preflight_max_gap_hours: 3
+
+budget:
+  per_minute: 500
+  per_hour: 4000
+  per_day: 8000
+
+site_hourly:
+  - cloud_cover_low
+  - cloud_cover_mid
+  - cloud_cover_high
+  - relative_humidity_2m
+  - precipitation
+  - precipitation_probability
+  - temperature_2m
+  - wind_speed_10m
+
+lower_levels: [1000, 975, 950, 925, 900, 850, 800, 700, 600]
+lower_vars: [temperature, relative_humidity, geopotential_height, wind_speed]
+upper_levels: [500, 400, 300]
+upper_vars: [relative_humidity]
+
+path_hourly:
+  - cloud_cover_low
+  - cloud_cover_mid
+  - cloud_cover_high
+  - precipitation
+
+air_quality_hourly:
+  - aerosol_optical_depth
+  - pm2_5
+
+lightpath_km: [25, 50, 100, 150, 200, 250, 300, 350, 400]
+lightpath_snap_deg: 0.05
+
+hindcast:
+  issue_local: "09:17"
+  availability_lag_hours: 8
+  run_hours: [0, 6, 12, 18]
+  default_days: 30
+
+providers:
+  meteoblue:
+    api_key_env: METEOBLUE_API_KEY
+    base_url: https://my.meteoblue.com/packages/
+    packages: [clouds-3h]        # Free Weather API lists Clouds at 3h/6h/day only; clouds-1h needs a paid key
+    refresh_hours: 24
+    max_calls_per_day: 3
+    max_age_hours: 48
+    sites: []
+    weight: 1.0
+    shadow: true                 # 背景成員：回測證明加入後 Brier 分數變低才納入公開分數
+    phenomena: [FIRE_SS, FIRE_SR]
+
+  cwa_wrf:                       # 氣象署 WRF 3 km（M-A0064），AWS 公開資料湖，不需金鑰
+    enabled: true
+    model: cwa_wrf3
+    dataset: M-A0064
+    base_url: https://cwaopendata.s3.ap-northeast-1.amazonaws.com
+    step_hours: 6                # 檔案每 6 小時一個預報時間（0-84 h）
+    max_lead_hours: 84
+    bbox: [21.5, 118.5, 26.5, 123.5]   # 光路雲量取樣範圍（緯度、經度下限，緯度、經度上限）
+    grid_deg: 0.05
+    timeout_s: 600
+    weight: 1.0
+    shadow: true
+
+  cwa:                           # 氣象署開放資料 API（測站觀測、鄉鎮預報），需 CWA_API_KEY
+    api_key_env: CWA_API_KEY
+    obs_datasets: [O-A0003-001, O-A0001-001]
+    township_dataset: F-D0047-089
+    township_refresh_hours: 6
+    station_radius_km: 20
+    obs_max_lead_hours: 3
+    townships:                   # 觀測點所屬鄉鎮；沒列的取最近的鄉鎮公所
+      bali_ferry: {county: 新北市, town: 八里區}
+      sanxiantai: {county: 臺東縣, town: 成功鎮}
+      taiping_skybridge: {county: 嘉義縣, town: 梅山鄉}
+      wuling: {county: 南投縣, town: 仁愛鄉}
+      datun: {county: 臺北市, town: 北投區}
+
+state:
+  keep_payload_days: 2           # 雲端 runner：狀態檔只帶最近幾天的模式原始回應
+
+references:
+  meteoblue_pages: true
+  meteoblue_images:
+    api_key_env: METEOBLUE_API_KEY
+    enabled: false
+    image: meteogram             # 官方文件列出的圖名（images/meteogram）
+    base_url: https://my.meteoblue.com/images/
+    refresh_hours: 24
+  meteograms:
+    url_template_env: METEOGRAMS_URL_TEMPLATE
+    token_env: METEOGRAMS_TOKEN
+    refresh_hours: 24

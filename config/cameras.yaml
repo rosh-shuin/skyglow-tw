@@ -1,0 +1,77 @@
+# 影像來源與擷取設定。
+# 正式來源：交通部公路局「省道交控路側設備資料」（data.gov.tw 29817，政府資料開放授權條款-第1版），
+# 清單內多數鏡頭附 /snapshot 靜態快照網址。YouTube 直播依其服務條款不得自動擷取，capture 一律為 none。
+# 用 `python -m skyglow.cameras discover` 找各觀測點附近的鏡頭，核准後寫入 SKYGLOW_HOME/cameras_approved.json。
+sources:
+  thb:
+    list_url: https://thbapp.thb.gov.tw/opendata/cctv/info/cctvs.xml
+    license: 政府資料開放授權條款-第1版
+    attribution: 交通部公路局
+    timeout_s: 60
+discovery:
+  radius_km: 8
+  max_candidates_per_site: 12
+  polite_delay_s: 1.0
+capture:
+  intervals_s: {FIRE: 120, SEA: 600, GLAZE: 900}
+  sea_min_sun_alt_deg: -3       # 雲海只在天亮後判讀（夜間交給琉璃光）
+  timeout_s: 15
+  max_grabs_per_run: 20
+
+cameras:
+  # 武嶺亭（台14甲線31K+500）。CCTV ID 與位置取自轉載公路局影像的網站，拍攝方向未查證；
+  # 先預設武嶺有預報的三種現象都擷取（sites.yaml 的武嶺沒有琉璃光），判讀結果要先通過人工比對才會用在校準。
+  # 執行 discover 後可依總覽圖調整 use，或 remove 後改核准其他鏡頭。
+  - id: wuling_pavilion
+    site_id: wuling
+    capture: thb
+    cctv_id: CCTV-26-014A-031-001
+    use: [SEA, FIRE_SR, FIRE_SS]
+    sky_box: [0.0, 0.0, 1.0, 0.45]
+    ground_box: [0.0, 0.55, 1.0, 1.0]
+    source: 交通部公路局
+    license: 政府資料開放授權條款-第1版
+
+  - id: bali_left_bank
+    site_id: bali_ferry
+    page: https://newtaipei.travel/en/live-camera/18
+    stream: https://www.youtube.com/watch?v=di-4DCblWq4
+    snapshot_url: null
+    capture: none
+    interval_s: 120
+    sky_box: [0.0, 0.0, 1.0, 0.45]
+    facing: 淡水、淡江大橋方向（頁面描述）
+    source: 新北市觀光旅遊網即時影像頁，YouTube 內嵌 di-4DCblWq4
+
+  - id: eryanping
+    site_id: eryanping
+    page: https://www.ali-nsa.net/go/J0dN6dLO
+    stream: null
+    snapshot_url: null
+    capture: none
+    interval_s: 120
+    sky_box: [0.0, 0.0, 1.0, 0.5]
+    facing: 未查證
+    source: 台灣英文新聞 2022 年報導所附之阿里山管理處即時影像連結
+
+  - id: taiping_skybridge
+    site_id: taiping_skybridge
+    page: null
+    stream: null
+    snapshot_url: null
+    capture: none
+    interval_s: 120
+    sky_box: [0.0, 0.0, 1.0, 0.5]
+    facing: 未查證
+    source: 阿里山管理處 YouTube 頻道有太平雲梯即時影像（台灣英文新聞 2022），網址待補
+
+  - id: sanxiantai
+    site_id: sanxiantai
+    page: null
+    stream: null
+    snapshot_url: null
+    capture: none
+    interval_s: 120
+    sky_box: [0.0, 0.0, 1.0, 0.5]
+    facing: 未查證
+    source: 東管處三仙台 24 小時即時影像（鏡周刊 2023、聯合報 2025 報導），網址待補
