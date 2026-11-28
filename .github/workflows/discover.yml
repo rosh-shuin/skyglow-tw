@@ -69,4 +69,4 @@ jobs:
         run: python -m skyglow.state put "$SKYGLOW_HOME/camera_candidates.json" --name candidates.json
       - name: Show the list on the web page now
         continue-on-error: true
-        run: gh workflow run hourly.yml --ref "${{ github.ref_name }}"
+        run: gh workflow run hourly.yml --ref "${{ github.ref_name }}" -f force=true
