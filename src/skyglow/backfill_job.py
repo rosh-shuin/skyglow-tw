@@ -90,12 +90,13 @@ def job(ctx, days_back: int, max_days: int, learn: bool) -> dict:
     report["finished"] = timeutil.iso_local(end)
     report["quota_after"] = q = backfill.quota(conn, s, end)
     rp = report.get("replay") or {}
-    added = rp.get("added") or []
-    per_day = (sum(d.get("weight", 0) for d in added) / len(added)) if added else 440.0
-    need = round(per_day * len(rp.get("pending") or []), 0)
-    report["outlook"] = {"weight_per_day": round(per_day, 1), "days_missing": len(rp.get("pending") or []),
-                         "weight_needed": need,
-                         "days_to_finish": round(need / q["replay_per_day"], 1) if q["replay_per_day"] > 0 else None}
+    pend = rp.get("pending") or []
+    need = round(sum(float(d.get("weight") or 0.0) for d in pend), 1)
+    report["outlook"] = {"days_missing": len(pend), "weight_needed": need,
+                         "partial": sum(1 for d in pend if d.get("missing", 0) < (rp.get("spots") or 0)),
+                         "next_day": pend[0] if pend else None, "next_at": rp.get("next_at"),
+                         "days_to_finish": round(need / q["replay_per_day"], 1) if pend and q["replay_per_day"] > 0
+                         else None}
     conn.commit()
     save(s.home, report)
     ctx.background["backfill"] = {k: report[k] for k in ("outlook",)}
@@ -112,6 +113,13 @@ def save(home, report: dict) -> None:
     path.write_text(json.dumps({"last": report, "runs": runs}, ensure_ascii=False), encoding="utf-8")
 
 
+def _zh(msg: str) -> str:
+    """The budget's own messages (raised inside a fetch) in the report's language."""
+    return (str(msg).replace("daily weighted-call budget reached", "24 小時的加權呼叫額度用完")
+            .replace("hourly weighted-call budget reached", "這個小時的加權呼叫額度用完")
+            .replace(" (the rest is kept for live forecasts)", "（其餘留給即時預報）"))
+
+
 def markdown(report: dict) -> str:
     rp = report.get("replay") or {}
     qb, qa = report.get("quota_before") or {}, report.get("quota_after") or {}
@@ -119,10 +127,10 @@ def markdown(report: dict) -> str:
     rng = rp.get("range") or []
     out.append(f"範圍：{rng[0]} ～ {rng[1]}（{report.get('days_back')} 天，有機場可比對的日出日落地點 {rp.get('spots', 0)} 個）"
                if rng else "範圍：無")
-    out.append(f"已經在資料庫、這次跳過：{rp.get('already', 0)} 天")
+    out.append(f"整天都已在資料庫、這次跳過：{rp.get('already', 0)} 天；只缺部分地點（只補缺的地點）：{rp.get('partial', 0)} 天")
     added = rp.get("added") or []
     if added:
-        out += ["", "| 新增的日期 | 地點 | 事件窗 | 預報 | 機場標註 | 加權呼叫 |", "|---|---|---|---|---|---|"]
+        out += ["", "| 新增的日期 | 補的地點 | 事件窗 | 預報 | 機場標註 | 加權呼叫 |", "|---|---|---|---|---|---|"]
         labs = report.get("labels_added") or {}
         for d in added:
             lab = labs.get(d["date"], {}).get("obs_metar", 0)
@@ -133,7 +141,9 @@ def markdown(report: dict) -> str:
     if rp.get("failed"):
         out.append("失敗：" + "、".join(f"{d['date']}（{d.get('error', '')[:60]}）" for d in rp["failed"]))
     if rp.get("stopped"):
-        out.append(f"停下原因：{rp['stopped']}")
+        out.append(f"停下原因：{_zh(rp['stopped'])}")
+    if rp.get("error"):
+        out.append(f"錯誤：{rp['error']}")
     out += ["", "### 免費額度（Open-Meteo，加權呼叫）",
             f"- 這次用掉：{rp.get('weight', 0)}",
             f"- 過去 24 小時：{qb.get('used_24h')} → {qa.get('used_24h')}（本專案上限 {int(qa.get('cap', {}).get('per_day', 8000))}，"
@@ -142,9 +152,13 @@ def markdown(report: dict) -> str:
             f"其中留給即時預報 {qa.get('live_reserve')}，回溯現在還能用 {qa.get('replay_room_now')}",
             f"- 回溯每天可用約 {qa.get('replay_per_day')}（24 小時滾動計算，舊的用量滿 24 小時後釋出）"]
     ol = report.get("outlook") or {}
+    nd = ol.get("next_day")
+    if nd:
+        when = f"最早 {ol['next_at'][11:16]}（{ol['next_at'][:10]}）可以補" if ol.get("next_at") else "24 小時內的額度補不了"
+        out.append(f"- 下一天 {nd['date']}（{nd['missing']} 個地點，需 {nd['weight']}）：{when}")
     if ol.get("days_missing"):
-        out.append(f"- 還缺 {ol['days_missing']} 天，約需 {int(ol['weight_needed'])} 次加權呼叫"
-                   f"（每天約 {ol['weight_per_day']}），推估 {ol.get('days_to_finish')} 天補完")
+        out.append(f"- 還缺 {ol['days_missing']} 天（其中 {ol.get('partial', 0)} 天只缺部分地點），依每天要抓的點數算共需 "
+                   f"{ol['weight_needed']} 次加權呼叫；若每天都用滿回溯額度，約 {ol.get('days_to_finish')} 天補完")
     else:
         out.append("- 範圍內的日期都已補齊")
     labs = report.get("labels_added") or {}
@@ -171,7 +185,8 @@ def markdown(report: dict) -> str:
             fam, src = k.split(":")
             ci = v.get("auc_ci") or []
             out.append(f"- {FAM_ZH.get(fam, fam)}・{SOURCE_ZH.get(src, src)}：{v['n']} 窗、條件符合 {v['occurred']}，"
-                       f"AUC {v['auc']}" + (f"（{ci[0]}～{ci[1]}）" if len(ci) == 2 and ci[0] is not None else ""))
+                       + (f"AUC {v['auc']}" if v.get("auc") is not None else "AUC 無法計算（只有一類）")
+                       + (f"（{ci[0]}～{ci[1]}）" if len(ci) == 2 and ci[0] is not None else ""))
         for n in report.get("notes") or []:
             out.append(f"- {n}")
     out.append("")

@@ -55,26 +55,21 @@ def replay_site_ids(ctx) -> set[str]:
     return set(use)
 
 
-def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: list[str], site_ids: set[str]) -> dict:
+def plan_day(ctx, day: date, issue_hhmm: str, models: list[str], site_ids: set[str]) -> dict:
+    """What replaying `day` would fetch and cost, without fetching or writing anything: the spots of `site_ids` still
+    missing that day, their sunrise/sunset windows and light paths, the request points and the weighted calls."""
     s = ctx.settings
     m = s.models
-    hc = m["hindcast"]
     issue = timeutil.local_datetime_ts(day.isoformat(), issue_hhmm)
     todo = missing_sites(ctx.conn, issue, site_ids)
+    plan: dict = {"date": day.isoformat(), "issue": issue, "missing": len(todo), "need": 0.0}
     if not todo:
-        return {"date": day.isoformat(), "skipped": "exists"}
+        return {**plan, "skipped": "exists"}
     sites = [x for x in s.active_sites if x.id in todo]
     if not sites:
-        return {"date": day.isoformat(), "skipped": "no spot with an airport"}
-    lag = float(hc["availability_lag_hours"])
-    init = om.archived_run(issue, lag, hc["run_hours"])
-    ctx.now = issue
+        return {**plan, "skipped": "no spot with an airport"}
     wins = [w for w in winmod.build(sites, issue, m["horizon_hours"], s.scoring) if w.is_fire]
-    winmod.save(ctx.conn, wins, issue)
     lp = pipeline.lightpaths(s, wins)
-    pipeline.save_lightpaths(ctx.conn, lp)
-    ctx.conn.commit()
-    extra = {"run": om.run_param(init), "wind_speed_unit": "ms"}
     keys = {pipeline.cell_key(s, x) for x in sites}
     cs = {k: c for k, c in pipeline.cells(s).items() if k in keys}
     # as in the live fetch, only the cells of high spots get the full vertical profile (two requests, not one)
@@ -86,10 +81,27 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
     ppts = pipeline.path_points(lp)
     need = sum(om.request_weight(len(p), len(v), len(models), 0) for _, p, v in jobs)
     need += om.request_weight(len(ppts), len(m["path_hourly"]), len(models), 0) if ppts else 0.0
+    return {**plan, "sites": sites, "wins": wins, "lp": lp, "jobs": jobs, "ppts": ppts, "need": need}
+
+
+def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: list[str], site_ids: set[str]) -> dict:
+    s = ctx.settings
+    m = s.models
+    hc = m["hindcast"]
+    p = plan_day(ctx, day, issue_hhmm, models, site_ids)
+    if p.get("skipped"):
+        return {"date": p["date"], "skipped": p["skipped"]}
+    issue, sites, wins, lp, jobs, ppts, need = (p[k] for k in ("issue", "sites", "wins", "lp", "jobs", "ppts", "need"))
     left = budget.room()
     if need > left:  # a day half fetched would be fetched again: start only when the whole day fits
-        raise om.BudgetExceeded(f"replaying {day.isoformat()} needs {need:.0f} weighted calls, {left:.0f} left "
-                                "(the rest is kept for live forecasts)")
+        raise om.BudgetExceeded(f"補 {day.isoformat()} 需要 {need:.0f} 次加權呼叫，回溯現在只剩 {left:.0f}（其餘留給即時預報）")
+    lag = float(hc["availability_lag_hours"])
+    init = om.archived_run(issue, lag, hc["run_hours"])
+    ctx.now = issue
+    winmod.save(ctx.conn, wins, issue)
+    pipeline.save_lightpaths(ctx.conn, lp)
+    ctx.conn.commit()
+    extra = {"run": om.run_param(init), "wind_speed_unit": "ms"}
     cell_data: dict = {}
     for kind, points, variables in jobs:
         cell_data.update(fetch_archived(ctx, budget, kind, m["single_runs_api"], points, variables, models, extra, init))
@@ -135,6 +147,39 @@ def quota(conn, settings, now: int) -> dict:
             "replay_room_now": round(max(0.0, min(room_day, room_hour)), 1)}
 
 
+def pending_plan(ctx, site_ids: set[str], days_back: int, models: list[str]) -> list[dict]:
+    """Each day still missing, newest first: how many spots it lacks and the weighted calls replaying them takes
+    (the same count the replay checks before it starts a day)."""
+    hc = ctx.settings.models["hindcast"]
+    now = ctx.now
+    out = []
+    try:
+        for d in pending_days(ctx.conn, ctx.settings, now, site_ids, days_back):
+            p = plan_day(ctx, d, hc["issue_local"], models, site_ids)
+            out.append({"date": p["date"], "missing": p["missing"], "weight": round(p["need"], 1)})
+    finally:
+        ctx.now = now
+    return out
+
+
+def next_room(conn, settings, now: int, need: float) -> int | None:
+    """The earliest time the replay's 24-hour count leaves `need` weighted calls free, as its old fetches age out,
+    if the live forecasts keep their present use (their reserve stays where it is now). The hourly count is left
+    out: it empties within the hour and holds well over a day's replay."""
+    q = quota(conn, settings, now)
+    room = q["replay_per_day"] - q["replay_24h"]
+    if room >= need:
+        return now
+    leaving = sorted((int(r["fetched_at"]) + 86400, float(r["weight"] or 0.0)) for r in
+                     conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,))
+                     if str(r["kind"]).startswith(REPLAY_KINDS))
+    for t, w in leaving:
+        room += w
+        if room >= need:
+            return t
+    return None
+
+
 def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
     """Replay every missing day of the last `days_back` days (all of them when `max_days` is 0) until the budget
     stops it; never raises. Returns the days added, skipped and still missing, and the calls spent."""
@@ -152,6 +197,8 @@ def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
         out["range"] = [span[-1].isoformat(), span[0].isoformat()] if span else []
         todo = pending_days(ctx.conn, s, now, site_ids, days_back) if site_ids else []
         out["already"] = len(span) - len(todo)
+        out["partial"] = sum(1 for d in todo if len(missing_sites(ctx.conn, timeutil.local_datetime_ts(
+            d.isoformat(), hc["issue_local"]), site_ids)) < len(site_ids))
         if not todo:
             return out
         budget = budget_for_replay(ctx)
@@ -177,9 +224,13 @@ def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
         spent = ctx.conn.execute("SELECT COALESCE(SUM(weight), 0) FROM nwp_run WHERE fetch_id>?", (first_fetch,)).fetchone()[0]
         out["weight"] = round(float(spent), 1)
         try:
-            out["pending"] = [d.isoformat() for d in pending_days(ctx.conn, s, now, replay_site_ids(ctx), days_back)]
-        except Exception:
-            pass
+            ids = replay_site_ids(ctx)
+            out["pending"] = pending_plan(ctx, ids, days_back, preflight.models_in_use(ctx.conn, s))
+            if out["pending"]:
+                nxt = next_room(ctx.conn, s, timeutil.now_ts(), out["pending"][0]["weight"])
+                out["next_at"] = timeutil.iso_local(nxt) if nxt else None
+        except Exception as exc:
+            out.setdefault("error", redact.text(f"pending: {type(exc).__name__}: {exc}")[:300])
     return out
 
 

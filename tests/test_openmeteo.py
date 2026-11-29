@@ -165,7 +165,7 @@ def test_replay_starts_a_day_only_when_the_whole_day_fits(settings, conn, monkey
     ctx = pipeline.Context(settings, conn, now, RecordedTransport())
     budget = backfill.budget_for_replay(ctx)
     assert budget.room() == pytest.approx(5.0)                 # 8,000 - 3,500 reserved - 4,495 already replayed
-    with pytest.raises(om.BudgetExceeded, match="needs"):
+    with pytest.raises(om.BudgetExceeded, match="需要"):
         backfill.backfill_day(ctx, budget, date(2026, 11, 27), "09:17", list(settings.model_ids),
                               {"s25183_121415", "s25160_121433"})
     assert conn.execute("SELECT COUNT(*) FROM nwp_run WHERE kind LIKE 'hc_%'").fetchone()[0] == 1   # nothing fetched

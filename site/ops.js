@@ -183,10 +183,11 @@
       kv([
         ["範圍", (rp.range || []).length ? `${rp.range[0]}～${rp.range[1]}（${b.days_back} 天，有機場可比對的日出日落地點 ${rp.spots ?? "?"} 個）` : "—"],
         ["這次新增", (rp.added || []).length ? `${rp.added.length} 天：${rp.added.map((d) => d.date.slice(5)).join("、")}` : "沒有"],
-        ["已經在資料庫、跳過", `${rp.already ?? 0} 天`],
+        ["整天都已在資料庫、跳過", `${rp.already ?? 0} 天` + (rp.partial ? `；另有 ${rp.partial} 天只缺部分地點，只補缺的地點` : "")],
         ["用掉的免費額度", `${rp.weight ?? 0} 次加權呼叫`],
         ["額度還剩（24 小時滾動）", `本專案上限內 ${qa.left_24h_cap ?? "?"}、免費版 10,000 內 ${qa.left_24h_free ?? "?"}；回溯現在還能用 ${qa.replay_room_now ?? "?"}，每天約 ${qa.replay_per_day ?? "?"}`],
-        ["還缺", ol.days_missing ? `${ol.days_missing} 天，約 ${Math.round(ol.weight_needed)} 次加權呼叫，推估 ${ol.days_to_finish ?? "?"} 天補完` : "範圍內都已補齊"],
+        ["還缺", ol.days_missing ? `${ol.days_missing} 天，依每天要抓的點數共需 ${Math.round(ol.weight_needed)} 次加權呼叫；若每天用滿回溯額度，約 ${ol.days_to_finish ?? "?"} 天補完` : "範圍內都已補齊"],
+        ol.next_day ? ["下一天", `${ol.next_day.date}（${ol.next_day.missing} 個地點，需 ${ol.next_day.weight}）` + (ol.next_at ? `，最早 ${t16(ol.next_at)} 可以補` : "")] : null,
         rp.stopped ? ["停下原因", rp.stopped] : null,
         wl ? ["模式權重", wl] : null
       ]),
