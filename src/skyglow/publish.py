@@ -412,6 +412,18 @@ def background_status(conn, settings) -> dict:
             "cwa_key": bool(os.environ.get(((settings.models.get("providers") or {}).get("cwa") or {}).get("api_key_env", "CWA_API_KEY")))}
 
 
+def _backfill_report(settings) -> dict | None:
+    """The last run of the backfill workflow (skyglow.backfill_job), trimmed for the page."""
+    try:
+        body = json.loads((settings.home / "backfill_report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    last = body.get("last") or {}
+    keep = ("started", "finished", "days_back", "replay", "labels_added", "quota_before", "quota_after", "outlook",
+            "weights_before", "weights_after", "calibration", "verification", "notes")
+    return {k: last.get(k) for k in keep if k in last}
+
+
 def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
     groups: dict = {}
     for r in conn.execute("SELECT * FROM metric_rollup WHERE date=(SELECT MAX(date) FROM metric_rollup)"):
@@ -470,6 +482,7 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
         "budget": {"weighted_calls_24h": round(float(used), 1), "by_kind_24h": by_kind,
                    "limit_per_day": settings.models.get("budget", {}).get("per_day")},
         "replay": replay,
+        "backfill": _backfill_report(settings),
         "terrain": terrain,
         "model_lags": lags,
         "sites_total": len(settings.sites), "sites_active": len(settings.active_sites),

@@ -81,7 +81,7 @@ hindcast:
   availability_lag_hours: 8.5
   days_per_run: 2             # the replay advances a little inside each hourly job, within the call budget
   run_hours: [0, 6, 12, 18]
-  default_days: 30
+  default_days: 90            # 2026-11-29: 90 days of replay for the airport spots (Single Runs archive starts 2026-04-02)
 
 providers:
   meteoblue:

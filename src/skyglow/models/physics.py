@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 
 from .. import db, timeutil
 from ..features import fire, glaze, sea
@@ -59,6 +60,39 @@ def paired_briers(per_window: list[dict[str, float]], min_n: int) -> tuple[dict[
             diffs.setdefault(m, []).append(v - r)
     counts = {m: len(v) for m, v in diffs.items()}
     return {m: base + sum(v) / len(v) for m, v in diffs.items() if len(v) >= min_n}, counts
+
+
+def weight_gaps(per_window: list[dict[str, float]], days: list[str], briers: dict[str, float], n_boot: int = 1000,
+                ci: float = 0.95, seed: int = 0) -> dict[str, list[float]]:
+    """Each member's Brier gap to the best member on the windows both cover, [mean, low, high], the interval from
+    resampling whole days: windows of one morning share the weather and are not independent (2026-11-29: 24 of the 46
+    sunrise windows came from one morning)."""
+    if not briers:
+        return {}
+    best = min(briers, key=briers.get)
+    rng = random.Random(seed)
+    out: dict[str, list[float]] = {best: [0.0, 0.0, 0.0]}
+    for m in briers:
+        if m == best:
+            continue
+        by_day: dict[str, list[float]] = {}
+        for e, d in zip(per_window, days):
+            if m in e and best in e:
+                by_day.setdefault(d, []).append(e[m] - e[best])
+        if not by_day:
+            continue
+        tot = [sum(v) for v in by_day.values()]
+        cnt = [len(v) for v in by_day.values()]
+        k = len(tot)
+        boots = []
+        for _ in range(n_boot):
+            idx = [rng.randrange(k) for _ in range(k)]
+            boots.append(sum(tot[i] for i in idx) / sum(cnt[i] for i in idx))
+        boots.sort()
+        lo = boots[int((1 - ci) / 2 * n_boot)]
+        hi = boots[min(n_boot - 1, int((1 + ci) / 2 * n_boot))]
+        out[m] = [round(sum(tot) / sum(cnt), 5), round(lo, 5), round(hi, 5)]
+    return out
 
 
 class Composite:
@@ -291,16 +325,30 @@ def learn(conn, settings, now: int, notes: list[str]) -> str | None:
         notes.append(f"最紅時刻的太陽高度偏移依 {len(deltas)} 次事件更新為 {new['peak_offset_deg']:.2f}°")
 
     per_window, scored, n_windows = scored_windows(conn, settings, now, allowed)
-    if n_windows >= ecfg["weight_min_windows"] and per_window:
+    n_days = len({timeutil.date_key(meta["ref_ts"]) for meta, *_ in scored})
+    if n_windows >= ecfg["weight_min_windows"] and per_window and n_days < int(ecfg.get("weight_min_days", 10)):
+        notes.append(f"模式權重：{n_windows} 個事件窗只來自 {n_days} 天，天數不足 {ecfg.get('weight_min_days', 10)}，不調整")
+    elif n_windows >= ecfg["weight_min_windows"] and per_window:
         briers, counts = paired_briers(per_window, int(ecfg["weight_min_windows"]))
         if briers:
-            bmin = min(briers.values())
-            raw = {m: math.exp(-(b - bmin) / float(ecfg["weight_tau"])) for m, b in briers.items()}
-            mean = sum(raw.values()) / len(raw)
+            # A member loses weight only by the part of its gap to the best member that the data support: the low
+            # end of the gap's interval (whole days resampled). A gap whose interval reaches 0 changes nothing.
+            # (The first version used the raw gap: on 2026-11-29, 101 windows gave ICON 2.15, IFS 0.63, GFS 0.22
+            # although the IFS gap was within noise.)
+            days = [timeutil.date_key(meta["ref_ts"]) for meta, *_ in scored]
+            gaps = weight_gaps(per_window, days, briers, int(ecfg.get("weight_bootstrap", 1000)),
+                               float(ecfg.get("weight_ci", 0.95)))
+            tau = float(ecfg["weight_tau"])
+            raw = {m: math.exp(-max(0.0, gaps.get(m, [0, 0, 0])[1]) / tau) for m in briers}
+            shadows = shadow_members(settings)
+            pub = [m for m in raw if m not in shadows] or list(raw)   # published members average 1
+            mean = sum(raw[m] for m in pub) / len(pub)
             new["model_weights"] = {**params.get("model_weights", {}), **{m: v / mean for m, v in raw.items()}}
             new["model_brier"] = briers
             new["model_windows"] = counts
-            notes.append(f"模式權重依 {n_windows} 個事件窗更新")
+            new["model_brier_gap"] = gaps
+            new["model_days"] = len(set(days))
+            notes.append(f"模式權重依 {n_windows} 個事件窗（{len(set(days))} 天）更新")
     return _finish_learn(conn, settings, now, notes, params, new, scored, champ["model_version"])
 
 

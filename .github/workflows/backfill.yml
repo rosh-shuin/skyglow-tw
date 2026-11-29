@@ -1,0 +1,71 @@
+# Backfill and learning (python -m skyglow.backfill_job):
+#   replay every missing day of the last N days for the sunrise/sunset spots with an airport (days and spots already in
+#   the database are skipped), label them with airport reports, run the learning steps, and report the days added and
+#   the Open-Meteo calls spent and left (job summary, and the 判讀與資料 page after the hourly run it starts).
+# The replay stops where the call budget stops it, so pressing it twice in a row costs nothing extra.
+name: backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      days_back:
+        description: "How many days back (the Single Runs archive starts 2026-04-02)"
+        required: false
+        default: "90"
+      max_days:
+        description: "At most this many days this run (0 = as many as the call budget allows)"
+        required: false
+        default: "0"
+      learn:
+        description: "Run the learning steps after the replay"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "13 5 * * *"   # 13:13 Taipei time, after the night's live fetches; best effort like every schedule
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  backfill:
+    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    concurrency:            # the same group as the hourly forecast: one job writes the state at a time
+      group: skyglow-state
+      cancel-in-progress: false
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+      - name: Restore state
+        id: pull
+        run: python -m skyglow.state pull
+      - name: Backfill and learn
+        env:
+          DAYS_BACK: ${{ inputs.days_back || '90' }}
+          MAX_DAYS: ${{ inputs.max_days || '0' }}
+          LEARN: ${{ github.event_name == 'workflow_dispatch' && inputs.learn == false && 'no' || 'yes' }}
+        run: |
+          extra=""
+          if [ "$LEARN" = "no" ]; then extra="--no-learn"; fi
+          python -m skyglow.backfill_job --days-back "$DAYS_BACK" --max-days "$MAX_DAYS" $extra
+      - name: Save state
+        if: always() && steps.pull.outcome == 'success'
+        run: python -m skyglow.state push
+      - name: Publish the report on the web page
+        if: success()
+        run: gh workflow run hourly.yml --ref "${{ github.ref_name }}" -f force=true

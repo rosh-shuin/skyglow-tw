@@ -391,7 +391,12 @@ def test_hourly_workflow_runs_every_hour_without_help():
     cap = yaml.safe_load((root / ".github" / "workflows" / "capture.yml").read_text(encoding="utf-8"))
     assert cap["permissions"]["actions"] == "write"
     left = sorted(p.name for p in (root / ".github" / "workflows").glob("*.yml"))
-    assert left == ["capture.yml", "discover.yml", "hourly.yml", "intake.yml", "test.yml"]
+    assert left == ["backfill.yml", "capture.yml", "discover.yml", "hourly.yml", "intake.yml", "test.yml"]
+    bf = yaml.safe_load((root / ".github" / "workflows" / "backfill.yml").read_text(encoding="utf-8"))
+    bon = bf[True] if True in bf else bf["on"]
+    assert set(bon["workflow_dispatch"]["inputs"]) == {"days_back", "max_days", "learn"}
+    assert bf["jobs"]["backfill"]["concurrency"]["group"] == "skyglow-state"   # never writes the state beside hourly
+    assert "skyglow.backfill_job" in json.dumps(bf)
 
 
 class _Resp:

@@ -6,6 +6,10 @@ It runs inside the hourly job a little at a time (`hindcast.days_per_run` days),
 sunrise/sunset spots that have an airport to check against, and only while the day's call budget leaves room for the
 live forecasts. A first full replay done in one go spent the hourly budget and left the first live forecast without
 data (bootstrap run of 2026-11-28 11:42); this layout cannot do that.
+
+`run()` is the same replay without the per-hour day limit, for the backfill workflow (skyglow.backfill_job): it
+works out, per day and per spot, what the database already holds, replays only what is missing, and reports the
+days added and the calls spent.
 """
 from __future__ import annotations
 
@@ -56,9 +60,10 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
     m = s.models
     hc = m["hindcast"]
     issue = timeutil.local_datetime_ts(day.isoformat(), issue_hhmm)
-    if _covered(ctx.conn, issue, site_ids):
+    todo = missing_sites(ctx.conn, issue, site_ids)
+    if not todo:
         return {"date": day.isoformat(), "skipped": "exists"}
-    sites = [x for x in s.active_sites if x.id in site_ids]
+    sites = [x for x in s.active_sites if x.id in todo]
     if not sites:
         return {"date": day.isoformat(), "skipped": "no spot with an airport"}
     lag = float(hc["availability_lag_hours"])
@@ -98,10 +103,84 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
                                       models, {**extra, "cell_selection": "nearest"}, init)
     ages = {"site": round((issue - init) / 3600.0 - lag, 2)}
     n = pipeline.score(ctx, wins, lp, data, ages, origin="hindcast", calibrated=False)
-    return {"date": day.isoformat(), "issue": timeutil.iso_local(issue), "run": om.run_param(init), "predictions": n}
+    return {"date": day.isoformat(), "issue": timeutil.iso_local(issue), "run": om.run_param(init), "predictions": n,
+            "spots": len(sites), "windows": len(wins), "weight": round(need, 1)}
 
 
 REPLAY_KINDS = ("hc_",)
+# Open-Meteo Single Runs API: "Archival runs are available from 2nd of April 2026 for most models" (docs page,
+# read 2026-11-29). Days before it cannot be replayed.
+ARCHIVE_START = date(2026, 4, 2)
+FREE_TIER = {"per_minute": 600, "per_hour": 5000, "per_day": 10000}   # Open-Meteo free API, non-commercial
+
+
+def quota(conn, settings, now: int) -> dict:
+    """Weighted Open-Meteo calls of the last hour and 24 hours, against this project's caps and the free tier, and
+    what the replay may still spend now."""
+    limits = settings.models.get("budget") or {}
+    rows = conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,)).fetchall()
+    day = sum(float(r["weight"] or 0) for r in rows)
+    hour = sum(float(r["weight"] or 0) for r in rows if r["fetched_at"] >= now - 3600)
+    replay = sum(float(r["weight"] or 0) for r in rows if str(r["kind"]).startswith(REPLAY_KINDS))
+    live = sum(float(r["weight"] or 0) for r in rows if str(r["kind"]).startswith(LIVE_KINDS))
+    reserve = max(float(limits.get("backfill_reserve_day", 3500)), 1.2 * live)
+    per_day, per_hour = float(limits.get("per_day", 8000)), float(limits.get("per_hour", 4000))
+    room_day = per_day - reserve - replay
+    room_hour = per_hour - float(limits.get("backfill_reserve_hour", 600)) - hour
+    return {"at": timeutil.iso_local(now), "used_24h": round(day, 1), "used_1h": round(hour, 1),
+            "replay_24h": round(replay, 1), "live_24h": round(live, 1), "other_24h": round(day - replay - live, 1),
+            "cap": {"per_day": per_day, "per_hour": per_hour}, "free_tier": FREE_TIER,
+            "left_24h_cap": round(per_day - day, 1), "left_24h_free": round(FREE_TIER["per_day"] - day, 1),
+            "live_reserve": round(reserve, 1), "replay_per_day": round(per_day - reserve, 1),
+            "replay_room_now": round(max(0.0, min(room_day, room_hour)), 1)}
+
+
+def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
+    """Replay every missing day of the last `days_back` days (all of them when `max_days` is 0) until the budget
+    stops it; never raises. Returns the days added, skipped and still missing, and the calls spent."""
+    s = ctx.settings
+    hc = s.models["hindcast"]
+    now = ctx.now
+    days_back = int(days_back or hc["default_days"])
+    out: dict = {"days_back": days_back, "added": [], "failed": [], "stopped": None, "pending": []}
+    first_fetch = ctx.conn.execute("SELECT COALESCE(MAX(fetch_id), 0) FROM nwp_run").fetchone()[0]
+    try:
+        site_ids = replay_site_ids(ctx)
+        out["spots"] = len(site_ids)
+        today = timeutil.local_date(now)
+        span = [today - timedelta(days=k) for k in range(1, days_back + 1) if today - timedelta(days=k) >= ARCHIVE_START]
+        out["range"] = [span[-1].isoformat(), span[0].isoformat()] if span else []
+        todo = pending_days(ctx.conn, s, now, site_ids, days_back) if site_ids else []
+        out["already"] = len(span) - len(todo)
+        if not todo:
+            return out
+        budget = budget_for_replay(ctx)
+        models = preflight.models_in_use(ctx.conn, s)
+        for day in todo[: max_days or None]:
+            try:
+                res = backfill_day(ctx, budget, day, hc["issue_local"], models, site_ids)
+            except om.BudgetExceeded as exc:
+                out["stopped"] = redact.text(str(exc))
+                break
+            except Exception as exc:
+                ctx.conn.rollback()
+                res = {"date": day.isoformat(), "error": redact.text(str(exc))[:300]}
+            finally:
+                ctx.now = now
+            remember(ctx.conn, now, res, days_back)
+            ctx.conn.commit()
+            (out["failed"] if res.get("error") else out["added"]).append(res)
+    except Exception as exc:
+        out["error"] = redact.text(f"{type(exc).__name__}: {exc}")[:300]
+    finally:
+        ctx.now = now
+        spent = ctx.conn.execute("SELECT COALESCE(SUM(weight), 0) FROM nwp_run WHERE fetch_id>?", (first_fetch,)).fetchone()[0]
+        out["weight"] = round(float(spent), 1)
+        try:
+            out["pending"] = [d.isoformat() for d in pending_days(ctx.conn, s, now, replay_site_ids(ctx), days_back)]
+        except Exception:
+            pass
+    return out
 
 
 def live_weight_24h(conn, now: int) -> float:
@@ -125,32 +204,36 @@ RETRY_AFTER_S = 6 * 3600
 MAX_TRIES = 3
 
 
-def _covered(conn, issue: int, site_ids) -> bool:
-    """A forecast of that day already exists for these spots (a replay, or a live forecast issued near it). Forecasts of
-    other spots do not count: on 2026-11-29 the five old spots' replay of 10-29..11-19 made 22 of the 30 days look
-    done for the 96 new spots."""
+def missing_sites(conn, issue: int, site_ids) -> set[str]:
+    """Spots of `site_ids` with no forecast for the day issued at `issue` (a replay at that time, or a live forecast
+    within 12 hours of it). Forecasts of other spots do not count: on 2026-11-29 the five old spots' replay of
+    10-29..11-19 made 22 of the 30 days look done for the 96 new spots."""
     ids = sorted(site_ids or [])
     if not ids:
-        return False
+        return set()
     q = ",".join("?" * len(ids))
-    return conn.execute(f"""SELECT 1 FROM prediction WHERE site_id IN ({q}) AND ((origin='hindcast' AND issue_time=?)
-        OR (origin='live' AND issue_time BETWEEN ? AND ?)) LIMIT 1""", (*ids, issue, issue - 43200, issue + 43200)
-                        ).fetchone() is not None
+    have = {r[0] for r in conn.execute(
+        f"""SELECT DISTINCT site_id FROM prediction WHERE site_id IN ({q}) AND ((origin='hindcast' AND issue_time=?)
+        OR (origin='live' AND issue_time BETWEEN ? AND ?))""", (*ids, issue, issue - 43200, issue + 43200))}
+    return set(ids) - have
 
 
-def pending_days(conn, s, now: int, site_ids=None) -> list[date]:
-    """Days still to replay for `site_ids` (default: every active spot), newest first. A day that was replayed but gave
-    no prediction (the archive lacked the run, say) counts as done; one that failed is tried again after 6 hours, at
-    most three times, so a bad day cannot use up the budget run after run."""
+def pending_days(conn, s, now: int, site_ids=None, days_back: int | None = None) -> list[date]:
+    """Days of the last `days_back` (default `hindcast.default_days`) on which some spot of `site_ids` (default: every
+    active spot) still has no forecast, newest first. A day that was replayed but gave no prediction (the archive
+    lacked the run, say) counts as done; one that failed is tried again after 6 hours, at most three times, so a bad
+    day cannot use up the budget run after run."""
     hc = s.models["hindcast"]
     today = timeutil.local_date(now)
     tried = db.loads(db.get_meta(conn, TRIED_KEY)) or {}
     ids = site_ids if site_ids is not None else {x.id for x in s.active_sites}
     out = []
-    for k in range(1, int(hc["default_days"]) + 1):
+    for k in range(1, int(days_back or hc["default_days"]) + 1):
         day = today - timedelta(days=k)
+        if day < ARCHIVE_START:
+            break
         issue = timeutil.local_datetime_ts(day.isoformat(), hc["issue_local"])
-        done = _covered(conn, issue, ids)
+        done = not missing_sites(conn, issue, ids)
         t = tried.get(day.isoformat())
         if t and (not t.get("error") or t.get("tries", 1) >= MAX_TRIES or now - int(t.get("at", 0)) < RETRY_AFTER_S):
             done = True
@@ -165,8 +248,11 @@ def remember(conn, now: int, result: dict, keep_days: int) -> None:
     if not d or result.get("skipped") == "exists":
         return
     prev = tried.get(d) or {}
-    tried[d] = {"at": now, "predictions": result.get("predictions"), "error": bool(result.get("error")),
-                "tries": int(prev.get("tries", 0)) + 1}
+    if result.get("predictions") and not result.get("error"):
+        tried.pop(d, None)   # the forecasts themselves show what is done, spot by spot
+    else:                    # failed, or the archive had nothing: remembered so it is not fetched run after run
+        tried[d] = {"at": now, "predictions": result.get("predictions"), "error": bool(result.get("error")),
+                    "tries": int(prev.get("tries", 0)) + 1}
     oldest = (timeutil.local_date(now) - timedelta(days=keep_days + 2)).isoformat()
     tried = {k: v for k, v in tried.items() if k >= oldest}
     db.set_meta(conn, TRIED_KEY, db.dumps(tried))

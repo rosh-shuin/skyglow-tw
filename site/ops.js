@@ -18,7 +18,7 @@
   const ORIGIN = { live: "即時", hindcast: "回推" };
   const NO_REPO = (action, fmt) => `這份頁面是在本機產生的，沒有 GitHub repo 位址，所以按鈕不能用。請在 GitHub Pages 上的版本操作，`
     + `或在 repo 開一個標題為 [skyglow] ${action} 的 issue（${fmt}）。`;
-  const RUN_KIND = { hourly: "每小時", nightly: "每晚" };
+  const RUN_KIND = { hourly: "每小時", nightly: "每晚", backfill: "回溯與學習" };
   const RUN_STATUS = { ok: "成功", partial: "部分步驟失敗", error: "失敗", running: "執行中" };
   const STEP = {
     preflight: "事前檢查", windows: "事件窗", ingest: "下載預報", score: "計分", capture_plan: "擷取排程",
@@ -169,6 +169,31 @@
       + (r.sites != null ? `（有機場可比對的攝影點 ${r.sites} 個）` : "") + (r.stopped ? `；額度保留給即時預報，暫停：${r.stopped}` : "")
       + (r.error ? `；錯誤：${r.error}` : "")];
   }
+  function backfillView(b) {
+    if (!b || !b.started) return null;
+    const rp = b.replay || {}, qa = b.quota_after || {}, ol = b.outlook || {};
+    const labs = b.labels_added || {};
+    const rows = (rp.added || []).map((d) => h("tr", {}, h("td", {}, d.date), h("td", {}, d.spots ?? ""), h("td", {}, d.windows ?? ""),
+      h("td", {}, d.predictions ?? ""), h("td", {}, (labs[d.date] || {}).obs_metar || 0), h("td", {}, d.weight ?? "")));
+    const wb = (b.weights_before || {}).weights || {}, wa = (b.weights_after || {}).weights || {};
+    const wl = ["dwd_icon_seamless", "ecmwf_ifs025", "ncep_gfs_seamless"].filter((m) => m in wa)
+      .map((m) => `${MODEL[m] || m} ${(wb[m] ?? 1).toFixed(2)}→${wa[m].toFixed(2)}`).join("、");
+    return [
+      h("h3", {}, `回溯與學習（最近一次：${t16(b.started)}）`),
+      kv([
+        ["範圍", (rp.range || []).length ? `${rp.range[0]}～${rp.range[1]}（${b.days_back} 天，有機場可比對的日出日落地點 ${rp.spots ?? "?"} 個）` : "—"],
+        ["這次新增", (rp.added || []).length ? `${rp.added.length} 天：${rp.added.map((d) => d.date.slice(5)).join("、")}` : "沒有"],
+        ["已經在資料庫、跳過", `${rp.already ?? 0} 天`],
+        ["用掉的免費額度", `${rp.weight ?? 0} 次加權呼叫`],
+        ["額度還剩（24 小時滾動）", `本專案上限內 ${qa.left_24h_cap ?? "?"}、免費版 10,000 內 ${qa.left_24h_free ?? "?"}；回溯現在還能用 ${qa.replay_room_now ?? "?"}，每天約 ${qa.replay_per_day ?? "?"}`],
+        ["還缺", ol.days_missing ? `${ol.days_missing} 天，約 ${Math.round(ol.weight_needed)} 次加權呼叫，推估 ${ol.days_to_finish ?? "?"} 天補完` : "範圍內都已補齊"],
+        rp.stopped ? ["停下原因", rp.stopped] : null,
+        wl ? ["模式權重", wl] : null
+      ]),
+      rows.length ? table(["日期", "地點", "事件窗", "預報", "機場標註", "加權呼叫"], rows) : null,
+      (b.notes || []).length ? h("ul", {}, b.notes.map((n) => h("li", { class: "meta" }, n))) : null
+    ];
+  }
   function lagLine(l) {
     if (!l || !l.lag_h) return null;
     return ["模式發布延遲（實測）", Object.entries(l.lag_h).map(([k, v]) => `${k} ${v} 小時`).join("、")];
@@ -205,6 +230,7 @@
         lagLine(m.model_lags),
         origins.length ? ["預測紀錄", origins.join("；")] : null
       ]),
+      ...(backfillView(m.backfill) || []),
       h("h3", {}, "最近的執行"),
       runs.length ? table(["開始", "種類", "結果", "失敗步驟與耗時"], runs) : h("p", { class: "meta" }, "執行紀錄是空的。"),
       h("h3", {}, `資料來源檢查（${t16(d.checked_at)}）`), h("ul", {}, src),

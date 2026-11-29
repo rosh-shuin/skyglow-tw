@@ -148,7 +148,7 @@ def test_old_forecasts_are_thinned_to_what_verification_uses(settings, conn):
 def test_replayed_days_are_not_fetched_again(settings, conn):
     now = timeutil.parse_iso("2026-11-28T09:17:00+08:00")
     todo = backfill.pending_days(conn, settings, now)
-    assert len(todo) == 30 and todo[0] == date(2026, 11, 27)
+    assert len(todo) == 90 and todo[0] == date(2026, 11, 27)   # hindcast.default_days
     backfill.remember(conn, now, {"date": "2026-11-27", "predictions": 0}, 30)           # done, nothing to score
     backfill.remember(conn, now, {"date": "2026-11-26", "error": "HTTP 400"}, 30)        # failed
     conn.commit()

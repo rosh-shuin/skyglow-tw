@@ -53,6 +53,9 @@ glaze:
 ensemble:
   confidence_std: [10, 20]
   weight_tau: 0.02
+  weight_ci: 0.95              # a member loses weight only by the low end of its Brier gap to the best member
+  weight_bootstrap: 1000       # resampling whole days (windows of one morning are not independent)
+  weight_min_days: 10          # and at least this many different days behind the windows
   weight_min_windows: 30
   weight_days: 60
   shadow_min_windows: 30        # 背景成員（meteoblue、氣象署 WRF）至少要有幾個已標註窗，才判斷能不能納入分數
