@@ -133,6 +133,10 @@ def test_next_room_follows_the_replay_fetches_as_they_age_out(settings, conn):
     assert backfill.next_room(conn, settings, now, 436.0) == int(now - 23.5 * 3600) + 86400    # in 30 minutes
     assert backfill.next_room(conn, settings, now, 3000.0) == int(now - 20 * 3600) + 86400     # in 4 hours
     assert backfill.next_room(conn, settings, now, 6000.0) is None                             # more than a day holds
+    # the hourly count too: a live fetch of 3,100 ten minutes ago leaves 300 of the hour's 3,400 until it is an hour old
+    om.record(conn, settings.home, "site_p:ecmwf_ifs025", "u", [], [], 0, [om.Point(1, 1)], None, int(now - 600), 3100.0,
+              "ok", None)
+    assert backfill.next_room(conn, settings, now, 436.0) == int(now - 600) + 3600              # in 50 minutes
 
 
 def test_report_says_when_the_budget_stopped_it_in_chinese():

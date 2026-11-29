@@ -163,19 +163,23 @@ def pending_plan(ctx, site_ids: set[str], days_back: int, models: list[str]) -> 
 
 
 def next_room(conn, settings, now: int, need: float) -> int | None:
-    """The earliest time the replay's 24-hour count leaves `need` weighted calls free, as its old fetches age out,
-    if the live forecasts keep their present use (their reserve stays where it is now). The hourly count is left
-    out: it empties within the hour and holds well over a day's replay."""
+    """The earliest time, within the next 24 hours, at which the replay may spend `need` weighted calls: its own
+    fetches of the last 24 hours and every fetch of the last hour age out of the two counts, and the replay may start a
+    day once both leave room. Assumes the live forecasts keep their present use (their reserve stays where it is now)
+    and fetch nothing more in the meantime, so a live run in between can push it back a little."""
+    limits = settings.models.get("budget") or {}
     q = quota(conn, settings, now)
-    room = q["replay_per_day"] - q["replay_24h"]
-    if room >= need:
-        return now
-    leaving = sorted((int(r["fetched_at"]) + 86400, float(r["weight"] or 0.0)) for r in
-                     conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,))
-                     if str(r["kind"]).startswith(REPLAY_KINDS))
-    for t, w in leaving:
-        room += w
-        if room >= need:
+    hour_cap = float(limits.get("per_hour", 4000)) - float(limits.get("backfill_reserve_hour", 600))
+    rows = [(int(r["fetched_at"]), float(r["weight"] or 0.0), str(r["kind"]).startswith(REPLAY_KINDS)) for r in
+            conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,))]
+
+    def fits(t: int) -> bool:
+        day = sum(w for f, w, hc in rows if hc and f > t - 86400)
+        hour = sum(w for f, w, _ in rows if f > t - 3600)
+        return q["replay_per_day"] - day >= need and hour_cap - hour >= need
+
+    for t in sorted({now} | {f + 86400 for f, _, hc in rows if hc} | {f + 3600 for f, _, _ in rows if f > now - 3600}):
+        if t >= now and fits(t):
             return t
     return None
 
