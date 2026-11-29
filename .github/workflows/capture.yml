@@ -41,8 +41,19 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -q -r requirements.txt
       - name: Data folder
-        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+        run: |
+          echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+          echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: Report start
+        run: python -m skyglow.runreport start
       - name: Fetch the capture plan
+        id: plan
         run: python -m skyglow.state get capture_plan.json "$RUNNER_TEMP/plan.json"
       - name: Capture
+        id: capture
         run: python -m skyglow.capture --plan "$RUNNER_TEMP/plan.json" --until "$UNTIL" --out "$RUNNER_TEMP/bundles"
+      - name: Report
+        if: always()
+        env:
+          STEPS: "取得擷取排程=${{ steps.plan.outcome }},擷取=${{ steps.capture.outcome }}"
+        run: python -m skyglow.runreport finish --workflow capture

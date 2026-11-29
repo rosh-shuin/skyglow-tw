@@ -50,11 +50,16 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -q -r requirements.txt
       - name: Data folder
-        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+        run: |
+          echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+          echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: Report start
+        run: python -m skyglow.runreport start
       - name: Restore state
         id: pull
         run: python -m skyglow.state pull
       - name: Backfill and learn
+        id: backfill
         env:
           DAYS_BACK: ${{ inputs.days_back || '90' }}
           MAX_DAYS: ${{ inputs.max_days || '0' }}
@@ -64,8 +69,14 @@ jobs:
           if [ "$LEARN" = "no" ]; then extra="--no-learn"; fi
           python -m skyglow.backfill_job --days-back "$DAYS_BACK" --max-days "$MAX_DAYS" $extra
       - name: Save state
+        id: push
         if: always() && steps.pull.outcome == 'success'
         run: python -m skyglow.state push
+      - name: Report
+        if: always()
+        env:
+          STEPS: "還原資料=${{ steps.pull.outcome }},回溯與學習=${{ steps.backfill.outcome }},存回資料=${{ steps.push.outcome }}"
+        run: python -m skyglow.runreport finish --workflow backfill --snapshot
       - name: Publish the report on the web page
         if: success()
         run: gh workflow run hourly.yml --ref "${{ github.ref_name }}" -f force=true

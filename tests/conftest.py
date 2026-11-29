@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 NOW = "2026-11-28T09:17:00+08:00"
 
 
+@pytest.fixture(autouse=True)
+def _report_dir(tmp_path, monkeypatch):
+    """Run-report pieces go to the test's own folder, never into the CI job's report or its summary page."""
+    monkeypatch.setenv("SKYGLOW_REPORT_DIR", str(tmp_path / "report"))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SKYGLOW_HOME", str(tmp_path / "home"))

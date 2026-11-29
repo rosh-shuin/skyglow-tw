@@ -306,6 +306,21 @@ def test_judges_learn_from_spot_checks_and_unlock(settings, conn, tmp_path, came
     assert page.exists() and "產生 reports.csv 列" in page.read_text(encoding="utf-8")
 
 
+def test_review_queue_leaves_out_sent_windows_and_retired_spots(settings, conn, tmp_path, monkeypatch, camera_history):
+    """On 2026-11-30 the queue still showed seven windows answered in issue #8 and one of the retired spot 'wuling'."""
+    from skyglow.label import reports
+
+    now = _day("2026-11-08", 12)
+    gone = _window(conn, "wuling", "SEA", "2026-11-07T08", _day("2026-11-07", 8), _day("2026-11-07", 9))
+    _frames(conn, tmp_path, camera_history, gone, "SEA", "clear", [_day("2026-11-07", 8, m) for m in (0, 15, 30, 45)], seed=7)
+    conn.commit()
+    first = [c["window"]["window_id"] for c in review_sheet.candidates(conn, settings, now)]
+    assert first and not any(w.startswith("wuling|") for w in first)
+    monkeypatch.setattr(reports, "reviewed_ids", lambda folder: {first[0]})
+    again = [c["window"]["window_id"] for c in review_sheet.candidates(conn, settings, now)]
+    assert again and first[0] not in again
+
+
 def test_trust_switch_and_too_few_checks(settings, conn):
     cfg = dict(settings.scoring["calibration"])
     assert backtest.allowed_sources(conn, cfg)[0] == ["report", "obs_station", "obs_metar"]

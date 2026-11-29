@@ -281,8 +281,40 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
     html_path = write_candidates_html(settings, rows, now)
     sheet = write_contact_sheet(folder, rows, settings.home / "camera_candidates.jpg")
     json_path = write_candidates_json(settings, rows, thumbs, now)
+    by_site: dict = {}
+    for name, *_ in targets:
+        by_site[name] = {"n": 0, "ok": 0, "sky": 0, "error": ""}
+    for r in rows:
+        b = by_site.setdefault(r["site_id"], {"n": 0, "ok": 0, "sky": 0, "error": ""})
+        b["n"] += 1
+        b["ok"] += 1 if r["image"] else 0
+        b["sky"] += 1 if (r["sky_score"] or 0) >= 0.25 else 0
+        b["error"] = b["error"] or r["error"]
     return {"candidates": len(rows), "csv": str(csv_path), "html": str(html_path), "sheet": str(sheet) if sheet else None,
-            "json": str(json_path), "with_image": sum(1 for r in rows if r["image"])}
+            "json": str(json_path), "with_image": sum(1 for r in rows if r["image"]), "radius_km": radius_km,
+            "by_site": by_site}
+
+
+def discover_part(settings, out: dict, around=None):
+    """Goals and results of a camera search for the run report."""
+    from . import runreport
+
+    names = {x.id: x.name for x in settings.sites}
+    sites = [k for k in out.get("by_site", {}) if k != "around"]
+    p = runreport.Part("discover")
+    where = f"{len(sites)} 個地點" + ("與指定座標" if around else "") if sites else "指定座標"
+    p.goal(f"在{where}周圍 {out.get('radius_km')} km 內找公路局鏡頭，每支抓一張畫面，檢查抓不抓得到、看不看得到天空")
+    for site_id, b in out.get("by_site", {}).items():
+        name = "指定座標" if site_id == "around" else names.get(site_id, site_id)
+        if not b["n"]:
+            p.skipped(name, "附近沒有公路局鏡頭")
+        elif b["ok"]:
+            p.ok(name, f"{b['n']} 支候選，{b['ok']} 支抓得到畫面，{b['sky']} 支看得到天空")
+        else:
+            p.failed(name, f"{b['n']} 支候選都抓不到畫面：{b['error']}")
+    p.event("候選清單交給網頁「判讀與資料 → 鏡頭」，勾選用途送出就核准")
+    p.use("thb", out.get("candidates", 0))
+    return p
 
 
 def write_candidates_json(settings, rows: list[dict], thumbs: dict[str, str], now: int) -> Path:
@@ -416,6 +448,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "discover":
             around = tuple(float(v) for v in args.around.split(",")) if args.around else None
             out = discover(s, args.site, around, args.radius_km, args.limit)
+            try:
+                discover_part(s, out, around).save()
+            except OSError as exc:
+                print(f"runreport: {exc}", file=sys.stderr)
         elif args.cmd == "approve":
             out = approve(s, args.cctv_id, args.site, [u.strip() for u in args.use.split(",") if u.strip()])
         elif args.cmd == "remove":

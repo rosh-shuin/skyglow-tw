@@ -195,6 +195,39 @@
       (b.notes || []).length ? h("ul", {}, b.notes.map((n) => h("li", { class: "meta" }, n))) : null
     ];
   }
+  const REPORT_STATUS = { ok: "成功", partial: "部分失敗", failed: "失敗", skipped: "略過" };
+  const REPORT_ORDER = ["hourly", "capture", "intake", "discover", "backfill", "test"];
+  const dur = (s) => (s == null ? "—" : s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`);
+  const n1 = (v) => (v == null ? "—" : Number(v).toLocaleString("zh-TW", { maximumFractionDigits: 1 }));
+  function reportsView(rep) {
+    const wfs = (rep && rep.workflows) || {};
+    const blocks = REPORT_ORDER.filter((k) => (wfs[k] || []).length).map((k) => {
+      const r = wfs[k][0];
+      const c = r.counts || {};
+      const om = r.openmeteo || {};
+      const nx = om.next_24h || {};
+      const used = om.used_run_total ?? (r.used || {}).openmeteo ?? 0;
+      const fails = (r.results || []).filter((x) => x.status === "failed");
+      const skips = (r.results || []).filter((x) => x.status === "skipped");
+      const line = (x) => h("li", {}, `${x.target}${x.detail ? `：${x.detail}` : ""}`);
+      return h("details", { class: "report" },
+        h("summary", {}, `${r.title}｜${t16(r.finished)}｜${REPORT_STATUS[r.status] || r.status}（成功 ${c.ok || 0}、失敗 ${c.failed || 0}、略過 ${c.skipped || 0}）`),
+        h("h4", {}, "本輪目標"), h("ul", {}, (r.goals || []).map((g) => h("li", {}, g))),
+        fails.length ? [h("h4", {}, "失敗"), h("ul", {}, fails.map(line))] : null,
+        skips.length ? [h("h4", {}, "略過"), h("ul", {}, skips.map(line))] : null,
+        h("h4", {}, "消耗的額度"),
+        h("p", { class: "meta" }, [`Open-Meteo ${n1(used)} 次加權呼叫`, r.github_used != null ? `GitHub API 約 ${r.github_used} 次` : null,
+          r.seconds != null ? `GitHub Actions ${dur(r.seconds)}（公開 repo 不計費）` : null].filter(Boolean).join("；")),
+        h("h4", {}, "預計剩下的額度"),
+        om.used_24h != null ? h("p", { class: "meta" }, `Open-Meteo 過去 24 小時已用 ${n1(om.used_24h)}：本專案上限內剩 ${n1(om.left_24h_cap)}、`
+          + `免費版內剩 ${n1(om.left_24h_free)}；照過去 24 小時的用量，未來 24 小時預計剩約 ${n1(nx.left_cap)}（本專案）／${n1(nx.left_free)}（免費版）`
+          + (om.snapshot ? `（${t16(om.as_of)} 的快照）` : "")) : h("p", { class: "meta" }, "Open-Meteo：沒有額度資料"),
+        r.github ? h("p", { class: "meta" }, `GitHub API 這一小時剩 ${r.github.remaining} / ${r.github.limit}`) : null,
+        r.run_url ? h("p", {}, h("a", { href: r.run_url, target: "_blank", rel: "noopener" }, "GitHub 上這一輪的完整報告")) : null);
+    });
+    return [h("p", { class: "meta" }, "每個工作流程跑完都會寫一份報告（目標、成功與失敗、消耗與剩下的額度），完整版在 GitHub 該次執行的 Summary。這裡列各工作流程最近一次。"),
+      blocks.length ? blocks : h("p", { class: "meta" }, "還沒有報告：各工作流程跑完一次後出現。")];
+  }
   function lagLine(l) {
     if (!l || !l.lag_h) return null;
     return ["模式發布延遲（實測）", Object.entries(l.lag_h).map(([k, v]) => `${k} ${v} 小時`).join("、")];
@@ -577,9 +610,78 @@
   }
 
   /* ---------------- 抽查 ---------------- */
-  function reviewView(review, repo) {
-    const items = review.items || [];
-    if (!items.length) return h("p", { class: "meta" }, "近 7 天需要抽查的時段：0 個（有鏡頭判讀後，判讀器最沒把握的時段會出現在這裡）。");
+  // A spot-check item leaves the list as soon as a GitHub issue that carries it is found (opened by the repo owner,
+  // titled "[skyglow] review"); the intake workflow also records it in labels/reviewed.csv, so the next build leaves it
+  // out for good. "看不出來" is sent too (an empty grade: seen, not a label), so sending ends the round.
+  const reviewState = { review: { items: [] }, repo: {}, im: {}, sent: { keys: new Map(), ok: false }, confirm: "", waiting: null };
+  async function reviewIssues(repo) {
+    if (!repo || !repo.repo) return { keys: new Map(), ok: false };
+    const owner = repo.repo.split("/")[0];
+    try {
+      const r = await fetch(`https://api.github.com/repos/${repo.repo}/issues?state=all&creator=${encodeURIComponent(owner)}&per_page=50&sort=created&direction=desc`,
+        { headers: { Accept: "application/vnd.github+json" }, cache: "no-store" });
+      if (!r.ok) return { keys: new Map(), ok: false, error: `HTTP ${r.status}` };
+      const keys = new Map();
+      for (const i of await r.json()) {
+        if (i.pull_request || !/^\s*\[skyglow\]\s*review\b/i.test(i.title || "") || (i.user && i.user.login !== owner)) continue;
+        for (const line of (i.body || "").split(/\r?\n/)) {
+          const c = line.split(",").map((x) => x.trim());
+          if (c.length !== 9 || c[0] === "site_id") continue;
+          const ph = c[1].toUpperCase();
+          const key = ph.startsWith("FIRE_") ? `${c[0]}|${ph}|${c[2]}` : (/^\d{1,2}$/.test(c[3]) ? `${c[0]}|${ph}|${c[2]}T${c[3].padStart(2, "0")}` : null);
+          if (key && !keys.has(key)) keys.set(key, { number: i.number, url: i.html_url });
+        }
+      }
+      return { keys, ok: true };
+    } catch (e) {
+      return { keys: new Map(), ok: false, error: e.message };
+    }
+  }
+  function waitForIssue(keys) {
+    const st = reviewState;              // one object for the page's lifetime: re-renders update it in place
+    if (st.waiting) clearTimeout(st.waiting.timer);
+    const w = { keys, tries: 0, timer: null };
+    st.waiting = w;
+    const check = async () => {
+      if (st.waiting !== w) return;
+      w.tries += 1;
+      const sent = await reviewIssues(st.repo);
+      if (sent.ok && keys.every((k) => sent.keys.has(k))) {
+        const nums = [...new Set(keys.map((k) => `#${sent.keys.get(k).number}`))];
+        st.waiting = null;
+        st.sent = sent;
+        st.confirm = `已確認 GitHub Issue ${nums.join("、")} 收到 ${keys.length} 筆，這一輪抽查結束；寫回 repo 後網頁會自動更新。`;
+        renderReview();
+        return;
+      }
+      if (w.tries < 15) w.timer = setTimeout(check, 20000);
+      else {
+        st.waiting = null;
+        const out = document.getElementById("review-out");
+        if (out) out.textContent = "5 分鐘內沒有在 GitHub 看到這張 Issue。如果還沒按 Submit new issue，按下後重新整理這一頁即可。";
+      }
+    };
+    w.check = check;
+    w.timer = setTimeout(check, 10000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    const w = reviewState.waiting;
+    if (document.visibilityState === "visible" && w && w.check) { clearTimeout(w.timer); w.check(); }
+  });
+
+  function reviewView() {
+    const { review, repo, sent, confirm } = reviewState;
+    const all = review.items || [];
+    const gone = all.filter((it) => sent.keys.has(it.window_id));
+    const items = all.filter((it) => !sent.keys.has(it.window_id));
+    const goneNote = gone.length ? h("p", { class: "meta" }, `已送進 GitHub Issue 的 ${gone.length} 個項目不再列出（`
+      + `${[...new Set(gone.map((it) => `#${sent.keys.get(it.window_id).number}`))].join("、")}）。`) : null;
+    const confirmNote = confirm ? h("p", { class: "ok-note" }, confirm) : null;
+    if (!items.length) {
+      return h("div", {}, confirmNote, goneNote, h("p", { class: "meta" }, all.length
+        ? "這一輪的抽查已經結束。新的抽查項目會在下一批鏡頭判讀後出現。"
+        : "近 7 天需要抽查的時段：0 個（有鏡頭判讀後，判讀器最沒把握的時段會出現在這裡）。"));
+    }
     const forms = items.map((it) => {
       const name = `g-${it.window_id}`;
       const radios = GRADES.map(([v, label], i) => h("label", { class: "pill" },
@@ -594,23 +696,30 @@
         h("label", { class: "meta" }, "最明顯時刻（可留空） ", time));
       return { it, name, time, card };
     });
-    const out = h("p", { class: "meta" }, repo.url ? "" : NO_REPO("review", "內容是 labels/reports.csv 格式的列"));
+    const out = h("p", { class: "meta", id: "review-out" }, repo.url ? "" : NO_REPO("review", "內容是 labels/reports.csv 格式的列"));
     const send = () => {
       const rows = [];
+      let answered = 0;
       for (const f of forms) {
-        const v = (document.querySelector(`input[name="${CSS.escape(f.name)}"]:checked`) || {}).value;
-        if (!v) continue;
+        const v = (document.querySelector(`input[name="${CSS.escape(f.name)}"]:checked`) || {}).value || "";
         const t = f.time.value.trim();
         if (t && !/^\d{1,2}:\d{2}$/.test(t)) { out.textContent = `時間格式要像 ${f.it.hint_time}`; return; }
-        rows.push([f.it.site_id, f.it.phenomenon, f.it.date, f.it.hour, v, t, 0, "web", "spot check"].join(","));
+        if (v) answered += 1;
+        rows.push([f.it.site_id, f.it.phenomenon, f.it.date, f.it.hour, v, v ? t : "", 0, "web", v ? "spot check" : "spot check: unsure"].join(","));
       }
-      if (!rows.length) { out.textContent = "還沒有選任何答案。"; return; }
-      const body = `<!-- 送出後由 GitHub Actions 寫進 labels/reports.csv，完成後自動關閉 -->\n\`\`\`csv\n${HEADER}\n${rows.join("\n")}\n\`\`\`\n`;
+      const body = `<!-- 送出後由 GitHub Actions 寫進 labels/reports.csv（看不出來的只記為看過），完成後自動關閉 -->\n\`\`\`csv\n${HEADER}\n${rows.join("\n")}\n\`\`\`\n`;
       window.open(issueUrl(repo, `[skyglow] review ${new Date().toISOString().slice(0, 10)}`, body), "_blank", "noopener");
-      out.textContent = `已開啟 GitHub（${rows.length} 筆），按下 Submit 後幾分鐘內寫入。`;
+      out.textContent = `已開啟 GitHub（${rows.length} 筆：有答案 ${answered}、看不出來 ${rows.length - answered}）。`
+        + "在 GitHub 按下 Submit new issue 後，這裡一確認收到就把這些項目移除，結束這一輪。";
+      waitForIssue(forms.map((f) => f.it.window_id));
     };
-    return h("div", {}, forms.map((f) => f.card),
-      h("p", {}, h("button", { type: "button", onclick: send, disabled: !repo.url }, "送出抽查結果（開 GitHub issue）")), out);
+    return h("div", {}, confirmNote, goneNote, forms.map((f) => f.card),
+      h("p", { class: "meta" }, `這一輪 ${forms.length} 個項目會一起送出；選「看不出來」的只記為看過、不當標註，送出後不再列出。`),
+      h("p", {}, h("button", { type: "button", onclick: send, disabled: !repo.url }, "送出這一輪的抽查（開 GitHub issue）")), out);
+  }
+  function renderReview() {
+    const im = reviewState.im || {};
+    fill("review", [keyBox(im, render), reviewView(), h("h3", {}, "最近的判讀與回報"), recentView(im)]);
   }
 
   function recentView(im) {
@@ -629,11 +738,12 @@
   }
 
   async function render() {
-    let m, f, review, cands, sites;
+    let m, f, review, cands, sites, reports;
     try {
       [m, f, review, sites] = await Promise.all([json("data/metrics.json"), json("data/overview.json").catch(() => null),
         json("data/review.json").catch(() => ({ items: [] })), json("data/sites.json").catch(() => [])]);
       cands = await json("data/candidates.json").catch(() => null);
+      reports = await json("data/reports.json").catch(() => null);
     } catch (e) {
       document.getElementById("when").textContent = `資料讀取失敗（${e.message}）`;
       return;
@@ -650,6 +760,7 @@
     }
     const lab = m.labels || {};
     fill("status", statusView(m, f));
+    fill("reports", reportsView(reports));
     fill("observations", observationsView(m));
     fill("verify", verifyView(m));
     fill("models", modelsView(m));
@@ -659,7 +770,12 @@
       h("h3", {}, "每日自動搜尋的候選"), candidatesView(cands, sites, repo),
       im.list_refresh ? h("p", { class: "meta" }, im.list_refresh.ok ? `公路局鏡頭清單 ${im.list_refresh.cameras_in_list} 支${(im.list_refresh.missing || []).length ? `；清單中已找不到：${im.list_refresh.missing.join("、")}` : ""}` : `公路局鏡頭清單更新失敗：${im.list_refresh.error}`) : null,
       h("p", { class: "meta" }, "影像來源：交通部公路局即時影像（政府資料開放授權條款第 1 版）。影像只在執行環境判讀，不公開。")]);
-    fill("review", [keyBox(im, render), reviewView(review, repo), h("h3", {}, "最近的判讀與回報"), recentView(im)]);
+    Object.assign(reviewState, { review: review || { items: [] }, repo, im });
+    renderReview();
+    if (!reviewState.waiting) {
+      reviewState.sent = await reviewIssues(repo);   // items already sent in an issue leave the list right away
+      renderReview();
+    }
   }
 
   render();

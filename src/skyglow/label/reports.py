@@ -8,6 +8,33 @@ from ..settings import PHENOMENA
 from ..windows import FIRE, make_id
 
 TRUE = {"1", "true", "yes", "y"}
+REVIEWED_FILE = "reviewed.csv"     # labels/reviewed.csv: every spot-check row that reached a GitHub issue
+REVIEWED_HEADER = ["window_id", "site_id", "phenomenon", "date", "hour", "outcome", "grade", "issue", "recorded_at", "note"]
+
+
+def window_of(row: dict) -> str | None:
+    """The event window a spot-check row is about, even when the row itself was rejected (unknown spot, say)."""
+    site_id = (row.get("site_id") or "").strip()
+    phen = (row.get("phenomenon") or "").strip().upper()
+    day = (row.get("date") or "").strip()
+    if not site_id or not phen or not day:
+        return None
+    if phen in FIRE:
+        return make_id(site_id, phen, day)
+    try:
+        hour = int((row.get("hour") or "").strip())
+    except ValueError:
+        return None
+    return make_id(site_id, phen, f"{day}T{hour:02d}") if 0 <= hour <= 23 else None
+
+
+def reviewed_ids(labels_dir: Path) -> set[str]:
+    """Windows already sent in a spot-check issue (answered, 看不出來 or rejected): they are not offered again."""
+    path = Path(labels_dir) / REVIEWED_FILE
+    if not path.exists():
+        return set()
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return {(r.get("window_id") or "").strip() for r in csv.DictReader(f)} - {""}
 
 
 def parse_row(row: dict, site_ids: set[str]) -> dict:

@@ -31,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--if-due", action="store_true")
     ap.add_argument("--backfill-days", type=int, default=30)
     args = ap.parse_args(argv)
+    t0 = timeutil.now_ts()
     if args.if_due:
         s = settings_mod.load()
         conn = db.connect(s.db_path)
@@ -46,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
             backfill.main(["--days", str(args.backfill_days)])
         except Exception as exc:  # gap filling is budget-limited and resumes the next night
             print(f"backfill: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return run("nightly", pipeline.nightly)
+    return run("nightly", pipeline.nightly, since=t0)
 
 
 if __name__ == "__main__":

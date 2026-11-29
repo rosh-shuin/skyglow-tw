@@ -29,6 +29,7 @@ class Context:
     background: dict = field(default_factory=dict)  # seconds and outcome per background source; never fails a run
     new_labels: int = 0
     fetch_errors: dict = field(default_factory=dict)
+    facts: dict = field(default_factory=dict)        # counts for the run report (skyglow.runreport)
 
     def note(self, msg: str) -> None:
         self.notes.append(redact.text(msg))
@@ -601,16 +602,20 @@ def hourly(ctx: Context) -> Context:
         lp = lightpaths(s, wins)
         save_lightpaths(conn, lp)
         conn.commit()
+        ctx.facts.update(spots=len(s.active_sites), windows=len(wins))
     with Step(ctx, "ingest"):
         data, ages = ingest(ctx, lp)
         if "site" not in data:
             raise RuntimeError("no site forecast data available")
     with Step(ctx, "score"):
         n = score(ctx, wins, lp, data, ages)
+        ctx.facts["predictions"] = n
         if n == 0 and wins:
             raise RuntimeError("no predictions produced")
     with Step(ctx, "capture_plan", fatal=False):
-        frames.write_plan(s.home, frames.plan_entries(wins, cammod.load_all(s), s.scoring["fire"], s), now)
+        entries = frames.plan_entries(wins, cammod.load_all(s), s.scoring["fire"], s)
+        frames.write_plan(s.home, entries, now)
+        ctx.facts["capture_entries"] = len(entries)
     with Step(ctx, "label", fatal=False):
         label(ctx)
     with Step(ctx, "obs_labels", fatal=False):
@@ -618,7 +623,7 @@ def hourly(ctx: Context) -> Context:
     with Step(ctx, "replay", fatal=False):
         from . import backfill
 
-        backfill.step(ctx)
+        ctx.facts["replay"] = backfill.step(ctx)
     with Step(ctx, "evaluate", fatal=False):
         if ctx.new_labels:
             backtest.online_update(conn, s, now, ctx.notes)

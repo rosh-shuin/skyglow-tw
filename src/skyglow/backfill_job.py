@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections import Counter
 
-from . import backfill, db, pipeline, runner, timeutil
+from . import backfill, db, pipeline, runner, runreport, timeutil
 from .label import conditions
 from .models import physics, registry
 from .verify import backtest
@@ -121,9 +120,9 @@ def _zh(msg: str) -> str:
 
 
 def markdown(report: dict) -> str:
+    """The backfill's own details (the run report adds goals, results and the quota sections)."""
     rp = report.get("replay") or {}
-    qb, qa = report.get("quota_before") or {}, report.get("quota_after") or {}
-    out = [f"## 回溯與學習 {report.get('started', '')}", ""]
+    out = ["### 回溯範圍與新增的日子"]
     rng = rp.get("range") or []
     out.append(f"範圍：{rng[0]} ～ {rng[1]}（{report.get('days_back')} 天，有機場可比對的日出日落地點 {rp.get('spots', 0)} 個）"
                if rng else "範圍：無")
@@ -144,21 +143,17 @@ def markdown(report: dict) -> str:
         out.append(f"停下原因：{_zh(rp['stopped'])}")
     if rp.get("error"):
         out.append(f"錯誤：{rp['error']}")
-    out += ["", "### 免費額度（Open-Meteo，加權呼叫）",
-            f"- 這次用掉：{rp.get('weight', 0)}",
-            f"- 過去 24 小時：{qb.get('used_24h')} → {qa.get('used_24h')}（本專案上限 {int(qa.get('cap', {}).get('per_day', 8000))}，"
-            f"免費版上限 {qa.get('free_tier', {}).get('per_day', 10000)}）",
-            f"- 現在還剩：本專案上限內 {qa.get('left_24h_cap')}、免費版上限內 {qa.get('left_24h_free')}；"
-            f"其中留給即時預報 {qa.get('live_reserve')}，回溯現在還能用 {qa.get('replay_room_now')}",
-            f"- 回溯每天可用約 {qa.get('replay_per_day')}（24 小時滾動計算，舊的用量滿 24 小時後釋出）"]
     ol = report.get("outlook") or {}
+    qa = report.get("quota_after") or {}
+    out += ["", "### 回溯進度"]
     nd = ol.get("next_day")
     if nd:
         when = f"最早 {ol['next_at'][11:16]}（{ol['next_at'][:10]}）可以補" if ol.get("next_at") else "24 小時內的額度補不了"
         out.append(f"- 下一天 {nd['date']}（{nd['missing']} 個地點，需 {nd['weight']}）：{when}")
     if ol.get("days_missing"):
         out.append(f"- 還缺 {ol['days_missing']} 天（其中 {ol.get('partial', 0)} 天只缺部分地點），依每天要抓的點數算共需 "
-                   f"{ol['weight_needed']} 次加權呼叫；若每天都用滿回溯額度，約 {ol.get('days_to_finish')} 天補完")
+                   f"{ol['weight_needed']} 次加權呼叫；回溯每天可用約 {qa.get('replay_per_day')}（即時預報用剩的部分），"
+                   f"若每天都用滿，約 {ol.get('days_to_finish')} 天補完")
     else:
         out.append("- 範圍內的日期都已補齊")
     labs = report.get("labels_added") or {}
@@ -193,6 +188,43 @@ def markdown(report: dict) -> str:
     return "\n".join(out)
 
 
+def part(report: dict, learn: bool = True) -> runreport.Part:
+    """The backfill's goals and results for the run report."""
+    rp = report.get("replay") or {}
+    ol = report.get("outlook") or {}
+    p = runreport.Part("backfill-detail")
+    p.goal(f"補齊過去 {report.get('days_back')} 天缺的回推預報（{rp.get('spots', '?')} 個有機場可比對的日出日落地點；"
+           "資料庫已有的日子與地點跳過，只抓缺的）")
+    p.goal("替新的事件窗抓機場報文標註")
+    if learn:
+        p.goal("更新模式權重、檢查各景觀的機率校準、重算驗證指標")
+    p.ok("辨識資料庫已有的資料", f"整天都有的 {rp.get('already', 0)} 天跳過；只缺部分地點的 {rp.get('partial', 0)} 天只補缺的地點")
+    labs = report.get("labels_added") or {}
+    for d in rp.get("added") or []:
+        lab = labs.get(d["date"], {}).get("obs_metar", 0)
+        p.ok(f"補 {d['date']}", f"{d.get('spots')} 個地點、{d.get('windows')} 個事件窗、{d.get('predictions')} 筆預報、"
+                                f"機場標註 {lab} 筆、{d.get('weight')} 次加權呼叫")
+    for d in rp.get("failed") or []:
+        p.failed(f"補 {d['date']}", d.get("error", ""))
+    if rp.get("error"):
+        p.failed("回溯", rp["error"])
+    if ol.get("days_missing"):
+        nd = ol.get("next_day") or {}
+        when = f"下一天 {nd.get('date')} 最早 {ol['next_at'][5:16].replace('T', ' ')} 可以補" if ol.get("next_at") else ""
+        p.skipped(f"還缺的 {ol['days_missing']} 天", "；".join(x for x in (_zh(rp.get("stopped") or "額度留給下一次"), when) if x))
+    tot = Counter()
+    for c in labs.values():
+        tot.update(c)
+    if tot:
+        p.ok("實況標註", "、".join(f"{SOURCE_ZH.get(k, k)} {v} 筆" for k, v in tot.items()))
+    if "weights_after" in report:
+        wb, wa = report["weights_before"]["weights"], report["weights_after"]["weights"]
+        p.ok("模式權重", "、".join(f"{runreport.MODEL_ZH.get(m, m)} {wb.get(m, 1.0):.2f}→{wa.get(m, 1.0):.2f}" for m in sorted(wa)
+                                if m in runreport.MODEL_ZH))
+    p.details = markdown(report)
+    return p
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m skyglow.backfill_job", description=__doc__.split("\n")[0])
     ap.add_argument("--days-back", type=int, default=0, help="0 = hindcast.default_days")
@@ -209,12 +241,11 @@ def main(argv: list[str] | None = None) -> int:
     code = runner.run("backfill", fn)
     rep = holder.get("report")
     if rep:
-        md = markdown(rep)
-        print(md)
-        target = os.environ.get("GITHUB_STEP_SUMMARY")
-        if target:
-            with open(target, "a", encoding="utf-8") as f:
-                f.write(md)
+        print(markdown(rep))
+        try:
+            part(rep, not args.no_learn).save()     # the workflow's last step turns it into the run report
+        except OSError as exc:
+            print(f"runreport: {exc}", file=sys.stderr)
     return code
 
 

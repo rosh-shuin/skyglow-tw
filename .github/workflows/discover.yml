@@ -58,15 +58,26 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -q -r requirements.txt
       - name: Data folder
-        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+        run: |
+          echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+          echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: Report start
+        run: python -m skyglow.runreport start
       - name: Discover
+        id: discover
         run: |
           args=(--radius-km "$RADIUS")
           [ -n "$SITE" ] && args+=(--site "$SITE")
           [ -n "$AROUND" ] && args+=(--around "$AROUND")
           python -m skyglow.cameras discover "${args[@]}"
       - name: Publish candidates
+        id: publish
         run: python -m skyglow.state put "$SKYGLOW_HOME/camera_candidates.json" --name candidates.json
+      - name: Report
+        if: always()
+        env:
+          STEPS: "找鏡頭=${{ steps.discover.outcome }},上傳候選清單=${{ steps.publish.outcome }}"
+        run: python -m skyglow.runreport finish --workflow discover
       - name: Show the list on the web page now
         continue-on-error: true
         run: gh workflow run hourly.yml --ref "${{ github.ref_name }}" -f force=true

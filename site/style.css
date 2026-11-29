@@ -242,6 +242,11 @@ table.t td.wrap { white-space: normal; min-width: 14em; text-align: left; }
 .tag { display: inline-block; padding: 0 6px; font-size: 12px; background: var(--chip-0); margin-right: 4px; }
 .tag.on { background: var(--ink); color: var(--paper); }
 .review-item, .cand { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.ok-note { margin: 8px 0; padding: 8px 0 8px 12px; border-left: 3px solid var(--ink); font-size: 14px; }
+details.report { padding: 10px 0; border-bottom: 1px solid var(--line); }
+details.report summary { cursor: pointer; font-size: 15px; line-height: 1.5; }
+details.report h4 { margin: 12px 0 4px; font-size: 14px; font-weight: 500; }
+details.report ul { margin: 0; padding-left: 1.2em; font-size: 14px; }
 .review-item h4, .cand h4 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
 .radios { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; background: var(--paper-2); font-size: 14px; cursor: pointer; }

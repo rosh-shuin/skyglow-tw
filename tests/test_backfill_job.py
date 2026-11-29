@@ -86,8 +86,11 @@ def test_backfill_stops_at_the_budget_and_says_how_much_is_left(settings, conn, 
 
 
 def test_job_report_lists_days_quota_and_learning(settings, conn, monkeypatch):
+    from skyglow import runreport
+
     monkeypatch.setattr(backfill, "backfill_day", _stand_in([]))
     ctx = pipeline.Context(settings, conn, timeutil.parse_iso(NOW), RecordedTransport())
+    start = timeutil.now_ts()
     rep = backfill_job.job(ctx, days_back=5, max_days=2, learn=True)
     assert [d["date"] for d in rep["replay"]["added"]] == ["2026-11-27", "2026-11-26"]
     ol = rep["outlook"]
@@ -96,10 +99,19 @@ def test_job_report_lists_days_quota_and_learning(settings, conn, monkeypatch):
     assert ol["next_at"] is not None                                  # nothing else used the budget in this test
     assert set(rep["calibration"]) == {"FIRE", "SEA", "GLAZE"} and "weights_after" in rep
     md = backfill_job.markdown(rep)
-    assert "| 2026-11-27 |" in md and "這次用掉：872.0" in md and "還缺 3 天（其中 0 天只缺部分地點）" in md
-    assert "免費版上限 10000" in md and "下一天 2026-11-25（3 個地點" in md and "None" not in md
+    assert "| 2026-11-27 |" in md and "還缺 3 天（其中 0 天只缺部分地點）" in md and "下一天 2026-11-25（3 個地點" in md
+    assert "None" not in md
     saved = db.loads((settings.home / backfill_job.REPORT_FILE).read_text(encoding="utf-8"))
     assert saved["last"]["started"] == rep["started"] and len(saved["runs"]) == 1
+    # the run report: the backfill's goals and results, the runner's spending, and the quota sections
+    folder = settings.home / "rep"
+    backfill_job.part(rep).save(folder)
+    runreport.runner_part("backfill", ctx, start).save(folder)
+    run = runreport.finish("backfill", {"回溯與學習": "success"}, folder=folder, upload=False, settings=settings)
+    text = runreport.markdown(run)
+    assert run["status"] == "ok" and "- 補 2026-11-27：3 個地點" in text and "還缺的 3 天" in text
+    assert "Open-Meteo：本輪 872 次加權呼叫（即時預報 0、回溯 872、其他 0）" in text
+    assert "免費版 10,000 內剩" in text and "### 回溯進度" in text
 
 
 def test_weights_move_only_by_what_the_data_support():

@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       skip: ${{ steps.check.outputs.skip }}
+      reason: ${{ steps.check.outputs.reason }}
     steps:
       - name: Has this hour already been done?
         id: check
@@ -56,6 +57,11 @@ jobs:
             busy=$(( busy + ${ok:-0} ))
           done
           echo "this hour started $since; earlier forecasts this hour that succeeded or are running: $busy"
+          hh=$(TZ=Asia/Taipei date +%H)
+          if [ "$FORCE" = "true" ]; then reason="強制執行（不看這個小時是否已有預報）"
+          elif [ "${busy:-0}" -gt 0 ]; then reason="這個小時（${hh} 時）已有 ${busy} 個成功或執行中的預報"
+          else reason="這個小時（${hh} 時）還沒有預報"; fi
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
           if [ "$FORCE" != "true" ] && [ "${busy:-0}" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; else echo "skip=false" >> "$GITHUB_OUTPUT"; fi
       - name: Keep the schedule enabled
         # GitHub disables scheduled workflows of a public repository after 60 days without activity; enabling the
@@ -91,43 +97,107 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --disable-pip-version-check -q -r requirements.txt
       - name: Data folder
-        run: echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+        run: |
+          echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+          echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: Report start
+        run: python -m skyglow.runreport start
       - name: Restore state and ingest captured frames
         id: pull
         run: python -m skyglow.state pull
       - name: Forecast
+        id: forecast
         run: python -m skyglow.run_hourly
       - name: Nightly learning (once a day after 03:00 Taipei time)
+        id: nightly
         continue-on-error: true
         run: python -m skyglow.run_nightly --if-due
       - name: Save state
+        id: push
         if: always() && steps.pull.outcome == 'success'
         run: python -m skyglow.state push
       - name: Share the capture plan
+        id: plan
         run: python -m skyglow.state put "$SKYGLOW_HOME/capture_plan.json"
       - name: Anything to capture in the next 70 minutes?
         id: cap
         run: python -m skyglow.capture --plan "$SKYGLOW_HOME/capture_plan.json" --check 70
       - name: Start the capture job
+        id: startcap
         if: steps.cap.outputs.until != ''
         env:
           UNTIL: ${{ steps.cap.outputs.until }}
           REF: ${{ github.ref_name }}
         run: gh workflow run capture.yml --ref "$REF" -f until="$UNTIL"
       - name: Build site
+        id: build
         run: |
           python -m skyglow.state get candidates.json "$SKYGLOW_HOME/camera_candidates.json" || true
+          python -m skyglow.runreport collect --out "$SKYGLOW_HOME/export/reports.json"
           python -m skyglow.publish
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/skyglow/site_build
+      - name: Note how the steps went
+        if: always()
+        env:
+          STEPS: "還原資料=${{ steps.pull.outcome }},預報計算=${{ steps.forecast.outcome }},每晚學習=${{ steps.nightly.outcome }},存回資料=${{ steps.push.outcome }},分享擷取排程=${{ steps.plan.outcome }},啟動鏡頭擷取=${{ steps.startcap.outcome }},建置網頁=${{ steps.build.outcome }}"
+        run: python -m skyglow.runreport steps --name forecast-steps --snapshot
+      - name: Keep the notes for the report job
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-forecast
+          path: ${{ runner.temp }}/skyglow-report
+          retention-days: 3
+          if-no-files-found: ignore
 
   deploy:
     needs: forecast
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # One report per run (skyglow.runreport): this hour's goals, what succeeded or failed, the Open-Meteo / GitHub API /
+  # Actions use of the run and what is left. Runs after every run, also when the guard skipped the hour.
+  report:
+    needs: [guard, forecast, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: The forecast job's notes
+        if: needs.forecast.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: report-forecast
+          path: ${{ runner.temp }}/skyglow-report
+      - name: Report
+        env:
+          GUARD_SKIP: ${{ needs.guard.outputs.skip }}
+          GUARD_REASON: ${{ needs.guard.outputs.reason }}
+          GUARD_RESULT: ${{ needs.guard.result }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+          STEPS: "判斷是否要跑=${{ needs.guard.result }},預報工作=${{ needs.forecast.result }},發布網頁=${{ needs.deploy.result }}"
+        run: python -m skyglow.runreport finish --workflow hourly

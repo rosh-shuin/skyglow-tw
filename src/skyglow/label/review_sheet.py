@@ -11,13 +11,19 @@ import shutil
 from pathlib import Path
 
 from .. import timeutil
-from . import judges
+from . import judges, reports
 
 PHEN = {"FIRE_SS": "日落火燒雲", "FIRE_SR": "朝燒", "SEA": "雲海", "GLAZE": "琉璃光"}
 
 
 def candidates(conn, settings, now: int, days: int = 7, size: int = 12) -> list[dict]:
+    """The windows the camera judges are least sure about. Windows already sent in a spot-check issue
+    (labels/reviewed.csv, written by the intake workflow) and windows of spots no longer in the list are left out: on
+    2026-11-30 the queue still held seven windows answered in issue #8 and one of the retired spot 'wuling', rejected
+    by the intake every time since issue #2."""
     ctx = judges.Context(conn, settings, now)
+    seen = reports.reviewed_ids(settings.root / "labels")
+    known = {s.id for s in settings.sites}
     rows = conn.execute(
         """SELECT * FROM event_window w WHERE w.end_ts<=? AND w.end_ts>=?
         AND EXISTS (SELECT 1 FROM frame f WHERE f.window_id=w.window_id AND f.ok=1)
@@ -25,6 +31,8 @@ def candidates(conn, settings, now: int, days: int = 7, size: int = 12) -> list[
         (now - 1800, now - days * 86400)).fetchall()
     scored = []
     for w in rows:
+        if w["window_id"] in seen or w["site_id"] not in known:
+            continue
         res = judges.judge(ctx, dict(w))
         if res is None:
             continue

@@ -523,7 +523,7 @@ def _write(path: Path, obj) -> None:
 
 
 DATA_FILES = ("overview.json", "FIRE_SR.json", "FIRE_SS.json", "SEA.json", "GLAZE.json", "metrics.json",
-              "sites.json", "review.json", "candidates.json")
+              "sites.json", "review.json", "candidates.json", "reports.json")
 
 
 def export(conn, settings, now: int, notes: list[str] | None = None) -> Path:

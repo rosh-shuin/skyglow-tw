@@ -397,6 +397,17 @@ def test_hourly_workflow_runs_every_hour_without_help():
     assert set(bon["workflow_dispatch"]["inputs"]) == {"days_back", "max_days", "learn"}
     assert bf["jobs"]["backfill"]["concurrency"]["group"] == "skyglow-state"   # never writes the state beside hourly
     assert "skyglow.backfill_job" in json.dumps(bf)
+    # every workflow ends with a run report, also when a step failed; hourly has a job of its own for it
+    rep = wf["jobs"]["report"]
+    assert rep["if"] == "always()" and set(rep["needs"]) == {"guard", "forecast", "deploy"}
+    assert "runreport finish --workflow hourly" in json.dumps(rep)
+    for name in ("backfill", "capture", "discover", "intake", "test"):
+        w = yaml.safe_load((root / ".github" / "workflows" / f"{name}.yml").read_text(encoding="utf-8"))
+        steps = [st for job in w["jobs"].values() for st in job["steps"]]
+        last = [st for st in steps if "runreport finish" in str(st.get("run", ""))]
+        assert len(last) == 1 and last[0]["if"] == "always()" and f"--workflow {name}" in last[0]["run"], name
+    intake_wf = (root / ".github" / "workflows" / "intake.yml").read_text(encoding="utf-8")
+    assert "gh workflow run hourly.yml -f force=true" in intake_wf     # answered items leave the page within minutes
 
 
 class _Resp:
