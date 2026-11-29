@@ -1,2 +1,5 @@
 site_id,phenomenon,date,hour,grade,peak_time,positive_only,annotator,note
 s23125_121406,FIRE_SR,2026-11-29,,0,,0,web,spot check
+s25160_121433,FIRE_SS,2026-11-29,,1,,0,web,spot check
+s25183_121415,FIRE_SS,2026-11-29,,1,,0,web,spot check
+s25116_121244,FIRE_SS,2026-11-29,,1,,0,web,spot check
