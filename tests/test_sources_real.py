@@ -159,3 +159,18 @@ def test_replayed_days_are_not_fetched_again(settings, conn):
         backfill.remember(conn, now, {"date": "2026-11-26", "error": "HTTP 400"}, 30)
     assert date(2026, 11, 26) not in backfill.pending_days(conn, settings, now + 30 * 3600)  # at most three tries
     assert db.loads(db.get_meta(conn, "replay_tried"))["2026-11-26"]["tries"] == 3
+
+
+def test_other_spots_forecasts_do_not_mark_a_day_replayed(settings, conn):
+    """2026-11-29: the old five spots' replay (hindcasts of 10-29..11-19) made those days count as done for the new
+    spots, so only 8 of 30 days were left to replay."""
+    now = timeutil.parse_iso("2026-11-28T09:17:00+08:00")
+    issue = timeutil.local_datetime_ts("2026-11-20", settings.models["hindcast"]["issue_local"])
+    conn.execute("""INSERT INTO prediction(issue_time, window_id, site_id, phenomenon, target_key, lead_h, score, spread,
+        n_models, p_index, p_source, confidence, physics_version, calib_version, origin)
+        VALUES (?,'old|FIRE_SS|2026-11-20','bali_ferry','FIRE_SS','2026-11-20',8,40,5,3,0.4,'index','medium',
+        'physics-0','fire-index-0','hindcast')""", (issue,))
+    conn.commit()
+    new = {"s25183_121415", "s25160_121433"}
+    assert date(2026, 11, 20) in backfill.pending_days(conn, settings, now, new)
+    assert date(2026, 11, 20) not in backfill.pending_days(conn, settings, now, {"bali_ferry"})

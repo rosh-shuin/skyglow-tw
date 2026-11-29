@@ -56,11 +56,8 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
     m = s.models
     hc = m["hindcast"]
     issue = timeutil.local_datetime_ts(day.isoformat(), issue_hhmm)
-    if ctx.conn.execute("SELECT 1 FROM prediction WHERE issue_time=? AND origin='hindcast' LIMIT 1", (issue,)).fetchone():
+    if _covered(ctx.conn, issue, site_ids):
         return {"date": day.isoformat(), "skipped": "exists"}
-    if ctx.conn.execute("SELECT 1 FROM prediction WHERE origin='live' AND issue_time BETWEEN ? AND ? LIMIT 1",
-                        (issue - 43200, issue + 43200)).fetchone():
-        return {"date": day.isoformat(), "skipped": "live predictions exist"}
     sites = [x for x in s.active_sites if x.id in site_ids]
     if not sites:
         return {"date": day.isoformat(), "skipped": "no spot with an airport"}
@@ -128,19 +125,32 @@ RETRY_AFTER_S = 6 * 3600
 MAX_TRIES = 3
 
 
-def pending_days(conn, s, now: int) -> list[date]:
-    """Days still to replay, newest first. A day that was replayed but gave no prediction (the archive lacked the run,
-    say) counts as done; one that failed is tried again after 6 hours, at most three times, so a bad day cannot use up
-    the budget run after run."""
+def _covered(conn, issue: int, site_ids) -> bool:
+    """A forecast of that day already exists for these spots (a replay, or a live forecast issued near it). Forecasts of
+    other spots do not count: on 2026-11-29 the five old spots' replay of 10-29..11-19 made 22 of the 30 days look
+    done for the 96 new spots."""
+    ids = sorted(site_ids or [])
+    if not ids:
+        return False
+    q = ",".join("?" * len(ids))
+    return conn.execute(f"""SELECT 1 FROM prediction WHERE site_id IN ({q}) AND ((origin='hindcast' AND issue_time=?)
+        OR (origin='live' AND issue_time BETWEEN ? AND ?)) LIMIT 1""", (*ids, issue, issue - 43200, issue + 43200)
+                        ).fetchone() is not None
+
+
+def pending_days(conn, s, now: int, site_ids=None) -> list[date]:
+    """Days still to replay for `site_ids` (default: every active spot), newest first. A day that was replayed but gave
+    no prediction (the archive lacked the run, say) counts as done; one that failed is tried again after 6 hours, at
+    most three times, so a bad day cannot use up the budget run after run."""
     hc = s.models["hindcast"]
     today = timeutil.local_date(now)
     tried = db.loads(db.get_meta(conn, TRIED_KEY)) or {}
+    ids = site_ids if site_ids is not None else {x.id for x in s.active_sites}
     out = []
     for k in range(1, int(hc["default_days"]) + 1):
         day = today - timedelta(days=k)
         issue = timeutil.local_datetime_ts(day.isoformat(), hc["issue_local"])
-        done = conn.execute("""SELECT 1 FROM prediction WHERE (origin='hindcast' AND issue_time=?)
-            OR (origin='live' AND issue_time BETWEEN ? AND ?) LIMIT 1""", (issue, issue - 43200, issue + 43200)).fetchone()
+        done = _covered(conn, issue, ids)
         t = tried.get(day.isoformat())
         if t and (not t.get("error") or t.get("tries", 1) >= MAX_TRIES or now - int(t.get("at", 0)) < RETRY_AFTER_S):
             done = True
@@ -169,13 +179,13 @@ def step(ctx, max_days: int | None = None) -> dict:
     now = ctx.now
     out: dict = {"days": [], "pending": 0}
     try:
-        todo = pending_days(ctx.conn, s, now)
-        out["pending"] = len(todo)
-        if not todo:
-            return out
         site_ids = replay_site_ids(ctx)
         out["sites"] = len(site_ids)
         if not site_ids:
+            return out
+        todo = pending_days(ctx.conn, s, now, site_ids)
+        out["pending"] = len(todo)
+        if not todo:
             return out
         budget = budget_for_replay(ctx)
         models = preflight.models_in_use(ctx.conn, s)
@@ -192,7 +202,7 @@ def step(ctx, max_days: int | None = None) -> dict:
                 ctx.now = now
             remember(ctx.conn, now, out["days"][-1], int(hc["default_days"]))
             ctx.conn.commit()
-        out["pending"] = len(pending_days(ctx.conn, s, now))
+        out["pending"] = len(pending_days(ctx.conn, s, now, site_ids))
     except Exception as exc:
         out["error"] = redact.text(f"{type(exc).__name__}: {exc}")[:300]
     finally:
