@@ -18,13 +18,13 @@
   const ORIGIN = { live: "即時", hindcast: "回推" };
   const NO_REPO = (action, fmt) => `這份頁面是在本機產生的，沒有 GitHub repo 位址，所以按鈕不能用。請在 GitHub Pages 上的版本操作，`
     + `或在 repo 開一個標題為 [skyglow] ${action} 的 issue（${fmt}）。`;
-  const RUN_KIND = { hourly: "每小時", nightly: "每晚", backfill: "回溯與學習" };
+  const RUN_KIND = { hourly: "每小時", nightly: "每晚學習與回溯" };
   const RUN_STATUS = { ok: "成功", partial: "部分步驟失敗", error: "失敗", running: "執行中" };
   const STEP = {
     preflight: "事前檢查", windows: "事件窗", ingest: "下載預報", score: "計分", capture_plan: "擷取排程",
-    references: "參考圖", label: "標註", obs_labels: "觀測標註", evaluate: "驗證", export: "輸出網頁", cameras: "鏡頭",
-    judges: "影像判讀", review_sheet: "抽查表", physics: "物理參數", metrics: "指標", baselines: "基準比較",
-    positive_only: "正例排名", drift: "分數偏移", review: "抽查", prune: "清理", backup: "備份"
+    label: "標註", obs_labels: "觀測標註", evaluate: "驗證", export: "輸出網頁", cameras: "鏡頭", replay: "回溯",
+    judges: "影像判讀", review_sheet: "抽查表", physics: "模式權重", metrics: "指標", baselines: "基準比較",
+    positive_only: "正例排名", drift: "分數偏移", review: "抽查", prune: "清理", terrain: "地形資料"
   };
   const BASE = {
     system_index: "本系統物理指數", persistence: "持續性（前一天的結果）", "rule:canvas_x_low": "簡單規則（中高雲 × 低雲少）"
@@ -150,8 +150,6 @@
   }
 
   /* ---------------- 系統狀態 ---------------- */
-  const KIND_NAME = { site_p: "剖面點", site_f: "地面點", path: "光路", aq: "氣溶膠", preflight: "事前檢查",
-    hc_site_p: "重播剖面點", hc_site_f: "重播地面點", hc_path: "重播光路", meteoblue: "meteoblue", cwa_wrf: "氣象署 WRF" };
   function terrainLine(t) {
     if (!t || !t.at) return null;
     const src = t.sources || {};
@@ -164,36 +162,12 @@
   }
   function replayLine(r) {
     if (!r || !r.at) return null;
-    const done = (r.days || []).filter((d) => d.predictions != null).map((d) => d.date.slice(5));
-    return ["歷史重播", `${t16(r.at_local)}：${done.length ? `重播 ${done.join("、")}` : "這一輪沒有重播"}，還剩 ${r.pending ?? "?"} 天`
-      + (r.sites != null ? `（有機場可比對的攝影點 ${r.sites} 個）` : "") + (r.stopped ? `；額度保留給即時預報，暫停：${r.stopped}` : "")
-      + (r.error ? `；錯誤：${r.error}` : "")];
-  }
-  function backfillView(b) {
-    if (!b || !b.started) return null;
-    const rp = b.replay || {}, qa = b.quota_after || {}, ol = b.outlook || {};
-    const labs = b.labels_added || {};
-    const rows = (rp.added || []).map((d) => h("tr", {}, h("td", {}, d.date), h("td", {}, d.spots ?? ""), h("td", {}, d.windows ?? ""),
-      h("td", {}, d.predictions ?? ""), h("td", {}, (labs[d.date] || {}).obs_metar || 0), h("td", {}, d.weight ?? "")));
-    const wb = (b.weights_before || {}).weights || {}, wa = (b.weights_after || {}).weights || {};
-    const wl = ["dwd_icon_seamless", "ecmwf_ifs025", "ncep_gfs_seamless"].filter((m) => m in wa)
-      .map((m) => `${MODEL[m] || m} ${(wb[m] ?? 1).toFixed(2)}→${wa[m].toFixed(2)}`).join("、");
-    return [
-      h("h3", {}, `回溯與學習（最近一次：${t16(b.started)}）`),
-      kv([
-        ["範圍", (rp.range || []).length ? `${rp.range[0]}～${rp.range[1]}（${b.days_back} 天，有機場可比對的日出日落地點 ${rp.spots ?? "?"} 個）` : "—"],
-        ["這次新增", (rp.added || []).length ? `${rp.added.length} 天：${rp.added.map((d) => d.date.slice(5)).join("、")}` : "沒有"],
-        ["整天都已在資料庫、跳過", `${rp.already ?? 0} 天` + (rp.partial ? `；另有 ${rp.partial} 天只缺部分地點，只補缺的地點` : "")],
-        ["用掉的免費額度", `${rp.weight ?? 0} 次加權呼叫`],
-        ["額度還剩（24 小時滾動）", `本專案上限內 ${qa.left_24h_cap ?? "?"}、免費版 10,000 內 ${qa.left_24h_free ?? "?"}；回溯現在還能用 ${qa.replay_room_now ?? "?"}，每天約 ${qa.replay_per_day ?? "?"}`],
-        ["還缺", ol.days_missing ? `${ol.days_missing} 天，依每天要抓的點數共需 ${Math.round(ol.weight_needed)} 次加權呼叫；若每天用滿回溯額度，約 ${ol.days_to_finish ?? "?"} 天補完` : "範圍內都已補齊"],
-        ol.next_day ? ["下一天", `${ol.next_day.date}（${ol.next_day.missing} 個地點，需 ${ol.next_day.weight}）` + (ol.next_at ? `，最早 ${t16(ol.next_at)} 可以補` : "")] : null,
-        rp.stopped ? ["停下原因", rp.stopped] : null,
-        wl ? ["模式權重", wl] : null
-      ]),
-      rows.length ? table(["日期", "地點", "事件窗", "預報", "機場標註", "加權呼叫"], rows) : null,
-      (b.notes || []).length ? h("ul", {}, b.notes.map((n) => h("li", { class: "meta" }, n))) : null
-    ];
+    const added = (r.added || []).map((d) => d.date.slice(5));
+    const pend = r.pending || [];
+    const need = pend.reduce((a, d) => a + (d.weight || 0), 0);
+    return ["回溯（過去 " + (r.days_back ?? "?") + " 天）", `${t16(r.at_local)}：${added.length ? `補了 ${added.join("、")}` : "這一輪沒有補"}；`
+      + (pend.length ? `還缺 ${pend.length} 天，共需約 ${Math.round(need)} 次加權呼叫${r.next_at ? `，下一天最早 ${t16(r.next_at)} 可以補` : ""}` : "範圍內都已補齊")
+      + (r.stopped ? `（${r.stopped}）` : "") + (r.error ? `；錯誤：${r.error}` : "")];
   }
   const REPORT_STATUS = { ok: "成功", partial: "部分失敗", failed: "失敗", skipped: "略過" };
   const REPORT_ORDER = ["hourly", "capture", "intake", "discover", "backfill", "test"];
@@ -256,15 +230,12 @@
         ["資料產生時間", t16(m.generated_at)],
         ["最近一次預報", f && f.issue_time ? t16(f.issue_time) : "沒有已發布的預報"],
         ["近 7 天每小時執行", hl.hourly_success_7d == null ? "—" : `${Math.round(hl.hourly_success_7d * 100)}%（${hl.ok_hours_7d ?? 0}/${hl.expected_hours_7d ?? 0} 小時成功）`],
-        ["Open-Meteo 加權呼叫（24 小時）", m.budget ? `${m.budget.weighted_calls_24h} / ${m.budget.limit_per_day}`
-          + (m.budget.by_kind_24h ? `（${Object.entries(m.budget.by_kind_24h).map(([k, v]) => `${KIND_NAME[k] || k} ${v.weight}`).join("、")}）` : "") : "—"],
         ["攝影點", m.sites_total != null ? `${m.sites_total} 個座標，已有地形資料 ${m.sites_active} 個` : "—"],
         terrainLine(m.terrain),
         replayLine(m.replay),
         lagLine(m.model_lags),
         origins.length ? ["預測紀錄", origins.join("；")] : null
       ]),
-      ...(backfillView(m.backfill) || []),
       h("h3", {}, "最近的執行"),
       runs.length ? table(["開始", "種類", "結果", "失敗步驟與耗時"], runs) : h("p", { class: "meta" }, "執行紀錄是空的。"),
       h("h3", {}, `資料來源檢查（${t16(d.checked_at)}）`), h("ul", {}, src),
@@ -509,52 +480,6 @@
     ];
   }
 
-  /* 人工打開畫面檢查過的候選（config/camera_shortlist.yaml） */
-  function shortlistView(sl, sites, repo) {
-    const list = (sl && sl.cameras) || [];
-    if (sl && sl.error) return h("p", { class: "err" }, `camera_shortlist.yaml 讀取失敗：${sl.error}`);
-    if (!list.length) return null;
-    const phenOf = Object.fromEntries((sites || []).map((s) => [s.site_id, s.phenomena]));
-    const order = (sites || []).map((s) => s.site_id);
-    const groups = {};
-    for (const c of list) (groups[c.site_id] = groups[c.site_id] || []).push(c);
-    const items = [];
-    const blocks = Object.keys(groups).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((site) => {
-      const cs = groups[site];
-      return h("div", { class: "short-site" }, h("h4", {}, sn(site)), cs.map((c) => {
-        const live = c.kind === "thb";
-        const uses = live ? (phenOf[c.site_id] || []).map((u) => h("label", { class: "pill" },
-          h("input", { type: "checkbox", value: u, checked: (c.use || []).includes(u), disabled: !repo.url }), P[u] || u)) : [];
-        if (live) items.push({ c, uses });
-        const where = [c.distance_km != null ? `${c.distance_km} km` : null, c.bearing_deg != null ? `方位 ${c.bearing_deg}°` : null,
-          c.sky != null ? `天空約 ${Math.round(c.sky * 100)}%` : null].filter(Boolean).join("，");
-        const link = live
-          ? (c.snapshot_url ? h("a", { href: c.snapshot_url, target: "_blank", rel: "noopener" }, "看即時畫面（公路局快照）")
-            : c.in_list === false ? h("span", { class: "err" }, "公路局最新清單裡已找不到這支鏡頭") : null)
-          : h("a", { href: c.url, target: "_blank", rel: "noopener" }, "看官方直播");
-        return h("div", { class: `short-cam v-${String(c.verdict || "").slice(0, 2)}` },
-          h("p", { class: "short-head" }, h("span", { class: "verdict" }, c.verdict || ""), h("strong", {}, c.name || c.id),
-            c.approved ? h("span", { class: "tag" }, "已啟用") : null),
-          h("p", { class: "meta" }, [live ? `公路局 ${c.id}` : "YouTube 直播（只能人工看，不自動擷取）", where].filter(Boolean).join("　")),
-          h("p", { class: "small" }, [c.facing, c.view].filter(Boolean).join("；")),
-          h("p", { class: "small" }, link),
-          uses.length ? h("div", { class: "radios" }, uses) : null);
-      }));
-    });
-    const out = h("p", { class: "meta" }, repo.url ? "" : NO_REPO("approve", "每行寫「鏡頭編號 觀測點 用途」，用途如 FIRE_SS,SEA"));
-    const approve = () => {
-      const lines = items.map((r) => {
-        const picked = r.uses.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value);
-        return picked.length ? `${r.c.id} ${r.c.site_id} ${picked.join(",")}` : null;
-      }).filter(Boolean);
-      if (!lines.length) { out.textContent = "還沒有勾選任何用途。"; return; }
-      window.open(issueUrl(repo, "[skyglow] approve", lines.join("\n") + "\n"), "_blank", "noopener");
-      out.textContent = `已開啟 GitHub（${lines.length} 支鏡頭），按下 Submit 後幾分鐘內生效。`;
-    };
-    return [h("p", { class: "meta" }, `${sl.checked_at || ""} 逐一打開畫面檢查的結果：公路局鏡頭勾選用途後核准（預先勾的是建議）；YouTube 直播依服務條款只能人工看，看到的結果可以在下方「抽查」回報。距離、方位是從觀測點量到鏡頭位置。`),
-      blocks, items.length ? h("p", {}, h("button", { type: "button", onclick: approve, disabled: !repo.url }, "核准勾選的鏡頭（開 GitHub issue）")) : null, out];
-  }
-
   function candidatesView(cands, sites, repo) {
     const list = (cands && cands.candidates) || [];
     const phenOf = Object.fromEntries((sites || []).map((s) => [s.site_id, s.phenomena]));
@@ -611,7 +536,7 @@
 
   /* ---------------- 抽查 ---------------- */
   // A spot-check item leaves the list as soon as a GitHub issue that carries it is found (opened by the repo owner,
-  // titled "[skyglow] review"); the intake workflow also records it in labels/reviewed.csv, so the next build leaves it
+  // titled "[skyglow] review"); the intake workflow also writes it to labels/reports.csv, so the next build leaves it
   // out for good. "看不出來" is sent too (an empty grade: seen, not a label), so sending ends the round.
   const reviewState = { review: { items: [] }, repo: {}, im: {}, sent: { keys: new Map(), ok: false }, confirm: "", waiting: null };
   async function reviewIssues(repo) {
@@ -766,7 +691,6 @@
     fill("models", modelsView(m));
     fill("background", backgroundView(m));
     fill("cameras", [keyBox(im, render), approvedView(im, repo, (lab.agreement || {}).by_source, new Set(lab.allowed_sources || [])),
-      (im.shortlist && (im.shortlist.cameras || []).length) ? h("h3", {}, "人工檢查過的候選") : null, shortlistView(im.shortlist, sites, repo),
       h("h3", {}, "每日自動搜尋的候選"), candidatesView(cands, sites, repo),
       im.list_refresh ? h("p", { class: "meta" }, im.list_refresh.ok ? `公路局鏡頭清單 ${im.list_refresh.cameras_in_list} 支${(im.list_refresh.missing || []).length ? `；清單中已找不到：${im.list_refresh.missing.join("、")}` : ""}` : `公路局鏡頭清單更新失敗：${im.list_refresh.error}`) : null,
       h("p", { class: "meta" }, "影像來源：交通部公路局即時影像（政府資料開放授權條款第 1 版）。影像只在執行環境判讀，不公開。")]);

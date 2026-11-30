@@ -10,7 +10,7 @@ from .geo import lightpath
 from .ingest import frames
 from .ingest import meteoblue as mb
 from .ingest import openmeteo as om
-from .label import judges, reports, review_sheet
+from .label import judges, reports
 from .models import physics, registry
 from .models.calibrate import Calibrator
 from .mathutil import snap
@@ -348,7 +348,6 @@ def ensure_wrf(ctx: Context, lp: dict):
                 "error": redact.text(f"{type(exc).__name__}: {exc}")[:300]}))
             raise
         body.update(init=info["init_ts"], dataset=dataset, hours=hours)
-        inventory = body.pop("inventory", [])
         timing = {"files": len(files), "bytes": size, "download_s": round(t1 - t0, 1), "extract_s": round(t2 - t1, 1),
                   **body.pop("stats", {})}
         om.record(ctx.conn, s.home, "cwa_wrf", cwa.wrf_url(base, dataset, 0, "grb2"), [model_id], [dataset], 4,
@@ -357,8 +356,6 @@ def ensure_wrf(ctx: Context, lp: dict):
             "init": info["init_ts"], "fetched_at": ctx.now, "hours": hours, "cloud_source": body["cloud_source"],
             "site_vars": sorted({v for d in body["sites"].values() for v in d}), "resolution": info.get("resolution"),
             **timing}))
-        if inventory:
-            db.set_meta(ctx.conn, "cwa_wrf_inventory", db.dumps(inventory))
         last = latest_ok(ctx.conn, "cwa_wrf", s.home)
     if last is None:
         return None
@@ -551,13 +548,14 @@ def cwa_history(ctx: Context) -> dict | None:
     return status
 
 
-def obs_labels(ctx: Context) -> dict:
-    """Labels from real observations: METAR for sunrise/sunset windows, station pairs for cloud sea and glaze."""
+def obs_labels(ctx: Context, lookback_days: float | None = None) -> dict:
+    """Labels from real observations: METAR for sunrise/sunset windows (the last `lookback_days`, default
+    observations.lookback_days), station pairs for cloud sea and glaze."""
     from .label import conditions
 
     hist = cwa_history(ctx)
     days = 31.0 if hist and hist.get("ok") else 3.0
-    st = conditions.update(ctx.conn, ctx.settings, ctx.transport, ctx.now, station_days=days)
+    st = conditions.update(ctx.conn, ctx.settings, ctx.transport, ctx.now, lookback_days=lookback_days, station_days=days)
     for k in ("metar", "station"):
         if (st.get(k) or {}).get("error"):
             ctx.note(f"觀測標註（{k}）：{st[k]['error'][:160]}")
@@ -620,10 +618,6 @@ def hourly(ctx: Context) -> Context:
         label(ctx)
     with Step(ctx, "obs_labels", fatal=False):
         obs_labels(ctx)
-    with Step(ctx, "replay", fatal=False):
-        from . import backfill
-
-        ctx.facts["replay"] = backfill.step(ctx)
     with Step(ctx, "evaluate", fatal=False):
         if ctx.new_labels:
             backtest.online_update(conn, s, now, ctx.notes)
@@ -638,8 +632,10 @@ def hourly(ctx: Context) -> Context:
     return ctx
 
 
-def nightly(ctx: Context) -> Context:
-    from . import maintenance
+def nightly(ctx: Context, days_back: int | None = None, max_days: int = 0) -> Context:
+    """Once a day (and on demand from the backfill workflow): replay the past days still missing (as many as the call
+    budget allows), label them, learn, check, clean up."""
+    from . import backfill, maintenance
 
     ensure_terrain(ctx)
     s, conn, now = ctx.settings, ctx.conn, ctx.now
@@ -649,22 +645,26 @@ def nightly(ctx: Context) -> Context:
     with Step(ctx, "cameras", fatal=False):
         if any(c.get("capture") == "thb" for c in cammod.load_all(s)):
             db.set_meta(conn, "cameras_refresh", db.dumps(cammod.refresh(s, cammod.transport_opener(ctx.transport))))
+    with Step(ctx, "replay", fatal=False):
+        ctx.facts["replay"] = rp = backfill.run(ctx, days_back, max_days)
     with Step(ctx, "label", fatal=False):
         label(ctx)  # import today's reports first, so the judges learn from them tonight
     with Step(ctx, "obs_labels", fatal=False):
-        obs_labels(ctx)
+        obs_labels(ctx, (rp.get("days_back") or 0) + 2 if rp.get("added") else None)   # reach the replayed days
     with Step(ctx, "judges", fatal=False):
         judges.fit_all(conn, s, now)
         ctx.new_labels += judges.label_windows(conn, s, now, days=float(s.scoring["labels"].get("relabel_days", 30)))
-    with Step(ctx, "review_sheet", fatal=False):
-        review_sheet.build(conn, s, now)
     for fam in registry.FAMILIES:
         with Step(ctx, f"rollback_{fam}", fatal=False):
             backtest.check_rollback(conn, s, fam, now, ctx.notes)
         with Step(ctx, f"retrain_{fam}", fatal=False):
             backtest.consider_challenger(conn, s, fam, now, ctx.notes)
     with Step(ctx, "physics", fatal=False):
+        before = physics.model_weights(s, registry.physics_params(conn))
         physics.learn(conn, s, now, ctx.notes)
+        after, shadow = physics.model_weights(s, registry.physics_params(conn)), physics.shadow_members(s)
+        ctx.facts["weights"] = {m: [round(before.get(m, 1.0), 2), round(w, 2)] for m, w in sorted(after.items())
+                                if m not in shadow}
     with Step(ctx, "metrics", fatal=False):
         backtest.rollup(conn, s, now)
         backtest.condition_bins(conn, s, now)
@@ -678,12 +678,8 @@ def nightly(ctx: Context) -> Context:
         for ph, v in d.items():
             if v["alert"]:
                 ctx.note(f"{ph}：分數分布偏移 PSI={v['psi']:.2f}")
-    with Step(ctx, "review", fatal=False):
-        backtest.review_queue(conn, s, now)
     with Step(ctx, "prune", fatal=False):
         maintenance.prune(conn, s, now)
-    with Step(ctx, "backup", fatal=False):
-        maintenance.backup(conn, s, now)
     with Step(ctx, "export"):
         publish.export(conn, s, now, ctx.notes)
     return ctx

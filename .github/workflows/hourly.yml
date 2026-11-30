@@ -75,7 +75,7 @@ jobs:
   forecast:
     needs: guard
     if: needs.guard.outputs.skip != 'true'
-    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     concurrency:
       group: skyglow-state

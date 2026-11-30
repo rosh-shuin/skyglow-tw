@@ -1,8 +1,7 @@
 """Image capture.
 
-  python -m skyglow.capture                                  one pass, frames written to the local database
-  python -m skyglow.capture --plan P --until TS --out DIR    loop until TS on a GitHub-hosted runner; bundles go to
-                                                             DIR and, inside Actions, to the inbox release
+  python -m skyglow.capture --plan P --until TS --out DIR    loop until TS; bundles go to DIR and, inside Actions,
+                                                             to the inbox release
   python -m skyglow.capture --plan P --check 65              is anything due in the next 65 minutes?
                                                              (prints until=<ts>, also into $GITHUB_OUTPUT)
 """
@@ -14,7 +13,7 @@ import sys
 from pathlib import Path
 
 from . import cameras as cammod
-from . import crypto, db, kick, settings as settings_mod, state, timeutil
+from . import crypto, kick, settings as settings_mod, state, timeutil
 from .ingest import frames
 
 
@@ -138,14 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         if kicker is not None and kicker.started:
             print(f"started the hourly workflow at {', '.join(kicker.started)} (no run in that hour)")
         return 0
-    conn = db.connect(s.db_path)
-    try:
-        n = frames.capture_due(s, conn, now)
-    finally:
-        conn.close()
-    if n:
-        print(f"captured {n} frame(s)")
-    return 0
+    ap.error("give --check MINUTES or --until TS")
+    return 2
 
 
 if __name__ == "__main__":

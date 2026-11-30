@@ -11,7 +11,6 @@ from pathlib import Path
 
 from .. import crypto, db
 
-SLOTS = ("first", "peak", "last")
 
 
 def write_line(fh, rec: dict) -> None:

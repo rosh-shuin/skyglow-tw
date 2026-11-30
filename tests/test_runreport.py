@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from skyglow import capture, intake, pipeline, runner, runreport, timeutil
+from skyglow import capture, db, intake, pipeline, runner, runreport, timeutil
 from skyglow import cameras as cammod
 from skyglow.ingest import openmeteo as om
 from skyglow.label import reports
@@ -43,9 +43,11 @@ def test_openmeteo_status_counts_and_outlook(settings, conn):
     assert st["next_24h"]["total"] == pytest.approx(400 + 4500 + 7.8)
     assert st["next_24h"]["left_free"] == pytest.approx(10000 - 4907.8)
     assert st["used_run"] == {"live": 100.0, "replay": 0.0, "other": 0.0}
-    # once the backfill says nothing is missing, no replay is expected
-    (settings.home / "backfill_report.json").write_text(json.dumps({"last": {"outlook": {"days_missing": 0}}}))
+    # once the replay says nothing is missing, no replay is expected; otherwise what its pending days still need
+    db.set_meta(conn, "replay_status", db.dumps({"at": now, "pending": []}))
     assert runreport.openmeteo_status(conn, settings, now)["next_24h"]["replay"] == 0.0
+    db.set_meta(conn, "replay_status", db.dumps({"at": now, "pending": [{"date": "2026-11-20", "weight": 437.0}]}))
+    assert runreport.openmeteo_status(conn, settings, now)["next_24h"]["replay"] == 437.0
 
 
 def _part(name, **kw):
@@ -174,15 +176,13 @@ s24140_121275,GLAZE,2026-11-29,21,,,0,web,spot check: unsure
 wuling,FIRE_SS,2026-11-28,,0,,0,web,spot check
 too,few
 ```""")[1]
-    res = intake.apply_review(settings, lines, path, issue="9", now=timeutil.parse_iso(NOW))
-    assert (res["added"], res["unsure"], res["rejected"], res["recorded"]) == (1, 1, 1, 3) and len(res["errors"]) == 2
-    assert path.read_text(encoding="utf-8").count("\n") == 2          # header + the answered row only
-    seen = reports.reviewed_ids(path.parent)
-    assert seen == {"s24140_121275|GLAZE|2026-11-29T20", "s24140_121275|GLAZE|2026-11-29T21", "wuling|FIRE_SS|2026-11-28"}
-    rows = (path.parent / reports.REVIEWED_FILE).read_text(encoding="utf-8").splitlines()
-    assert rows[0] == ",".join(reports.REVIEWED_HEADER) and ",unsure,,9," in rows[2] and ",rejected,0,9," in rows[3]
+    res = intake.apply_review(settings, lines, path)
+    assert (res["added"], res["unsure"], res["recorded"]) == (1, 1, 2) and len(res["errors"]) == 2
+    assert path.read_text(encoding="utf-8").count("\n") == 3          # header + the answered and the unsure row
+    seen = reports.reviewed_ids(path.parent)                          # both leave the spot-check list
+    assert seen == {"s24140_121275|GLAZE|2026-11-29T20", "s24140_121275|GLAZE|2026-11-29T21"}
     text = intake.summary({"action": "review", **res})
-    assert "看不出來：1 筆" in text and "記為抽查過、不再列出：3 筆" in text
+    assert "寫進 labels/reports.csv：2 筆（有答案 1、看不出來 1）" in text
     p = intake.report_part({"action": "review", **res}, "9")
     assert p.goals[0].startswith("處理 Issue #9") and sum(r["status"] == "failed" for r in p.results) == 2
 

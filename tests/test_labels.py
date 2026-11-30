@@ -57,10 +57,12 @@ def _image(path, color_top, color_bottom):
     return path
 
 
-def test_frame_stats_rank_warm_sky(tmp_path):
+def test_frame_features_rank_warm_sky(tmp_path):
     pytest.importorskip("PIL")
-    gray = fire_color.frame_stats(_image(tmp_path / "g.png", (120, 125, 130), (110, 112, 115)))
-    warm = fire_color.frame_stats(_image(tmp_path / "w.png", (230, 90, 40), (180, 60, 120)))
+    from skyglow.label import image_features
+
+    gray = image_features.frame_features(_image(tmp_path / "g.png", (120, 125, 130), (110, 112, 115)))
+    warm = image_features.frame_features(_image(tmp_path / "w.png", (230, 90, 40), (180, 60, 120)))
     assert warm["warm_ratio"] > 0.9 > gray["warm_ratio"]
     assert warm["colorfulness"] > gray["colorfulness"] + 20
 

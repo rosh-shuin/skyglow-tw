@@ -7,7 +7,7 @@
   預計剩下的額度  what is left now, and what should be left 24 hours from now if use stays as in the last 24 hours
 
 The run's own steps write pieces ("parts") into SKYGLOW_REPORT_DIR: runner.run does it for every Python run that holds
-the state (hourly, nightly, backfill); capture, discovery, the issue intake and the tests add their own. The last step
+the state (hourly, nightly); capture, discovery, the issue intake and the tests add their own. The last step
 of each workflow (`python -m skyglow.runreport finish`) merges the parts with the outcomes of the workflow's steps and
 the quota figures, writes the job summary (the run's page on GitHub), and keeps the report in the "skyglow-state"
 release as report-<workflow>.json (the last 20 runs). The hourly job gathers those files into data/reports.json for
@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 from . import db, redact, settings as settings_mod, timeutil
+from .ingest.openmeteo import FREE_TIER, LIVE_KINDS, REPLAY_KINDS, replay_reserve
 
 API = "https://api.github.com"
 KEEP_RUNS = 20
@@ -50,23 +51,20 @@ EVENT_ZH = {"schedule": "GitHub 排程", "workflow_dispatch": "手動或其他�
 STEP_ZH = {
     "preflight": "事前檢查", "windows": "事件窗", "ingest": "下載預報", "score": "計分", "capture_plan": "擷取排程",
     "label": "人工回報與鏡頭標註", "obs_labels": "觀測標註", "replay": "回溯", "evaluate": "驗證", "export": "輸出網頁資料",
-    "cameras": "鏡頭清單", "judges": "影像判讀", "review_sheet": "抽查表", "physics": "物理參數", "metrics": "指標",
+    "cameras": "鏡頭清單", "judges": "影像判讀", "review_sheet": "抽查表", "physics": "模式權重與物理參數", "metrics": "指標",
     "baselines": "基準比較", "positive_only": "正例排名", "drift": "分數偏移", "review": "抽查", "prune": "清理",
-    "backup": "備份", "labels": "機場報文標註", "learn_weights": "模式權重", "verify": "驗證", "terrain": "地形資料",
+    "terrain": "地形資料",
 }
 MODEL_ZH = {"ecmwf_ifs025": "ECMWF IFS", "ncep_gfs_seamless": "NOAA GFS", "dwd_icon_seamless": "DWD ICON"}
-LIVE_KINDS = ("site_p:", "site_f:", "path", "aq")
-REPLAY_KINDS = ("hc_",)
-# Open-Meteo free API (non-commercial): 600 calls a minute, 5,000 an hour, 10,000 a day (open-meteo.com terms)
-FREE_TIER = {"per_minute": 600, "per_hour": 5000, "per_day": 10000}
 GOALS = {
     "hourly": ["為 {spots} 個攝影點更新火燒雲、雲海、琉璃光預報（未來 {horizon} 小時的事件窗）",
                "下載模式預報（DWD ICON、ECMWF IFS、NOAA GFS）、光路雲量與空氣品質；未到更新時間的沿用上一輪",
                "替已結束的事件窗補實況標註（機場報文、氣象署測站、網頁抽查與鏡頭判讀）",
-               "額度允許時補過去缺的日子（每輪最多 {replay_days} 天）",
                "安排接下來的鏡頭擷取，更新驗證指標，輸出網頁資料"],
-    "nightly": ["重新學習鏡頭判讀器、模式權重與物理參數", "檢查各景觀的機率校準是否可以啟用或要退回",
-                "更新驗證指標、基準比較與分數偏移", "清理過期資料、寫每日備份"],
+    "nightly": ["補齊過去 {days_back} 天缺的回推預報（有機場可比對的日出日落地點；資料庫已有的日子與地點跳過，"
+                "只抓缺的，用即時預報用剩的額度），並替補回的事件窗抓機場報文標註",
+                "重新學習鏡頭判讀器、模式權重與物理參數", "檢查各景觀的機率校準是否可以啟用或要退回",
+                "更新驗證指標、基準比較與分數偏移，清理過期資料"],
 }
 
 
@@ -105,7 +103,6 @@ class Part:
         self.events: list[str] = []
         self.used: dict[str, float] = {}
         self.quota: dict | None = None
-        self.details = ""
         self.steps: dict[str, str] = {}
         self.skipped_run = False
         self.order = 50              # parts are shown by order, then by time (the guard first, the deployment last)
@@ -141,7 +138,7 @@ class Part:
 
     def to_dict(self) -> dict:
         return {"name": self.name, "title": self.title, "at": time.time(), "goals": self.goals, "results": self.results,
-                "events": self.events, "used": self.used, "quota": self.quota, "details": self.details,
+                "events": self.events, "used": self.used, "quota": self.quota,
                 "steps": self.steps, "skipped_run": self.skipped_run, "order": self.order,
                 "github_used": self.github_used}
 
@@ -168,17 +165,12 @@ def _group(kind: str) -> str:
     return "other"
 
 
-def _replay_need(settings) -> float | None:
-    """Weighted calls the replay still needs, from the last backfill report (None when unknown)."""
-    try:
-        body = json.loads((settings.home / "backfill_report.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+def _replay_need(conn) -> float | None:
+    """Weighted calls the replay still needs, from its last result (None when it has not run yet)."""
+    rs = db.loads(db.get_meta(conn, "replay_status"))
+    if not rs:
         return None
-    ol = (body.get("last") or {}).get("outlook") or {}
-    if ol.get("days_missing") == 0:
-        return 0.0
-    v = ol.get("weight_needed")
-    return float(v) if v is not None else None
+    return float(sum(float(d.get("weight") or 0.0) for d in rs.get("pending") or []))
 
 
 def openmeteo_status(conn, settings, now: int, since: int | None = None) -> dict:
@@ -202,9 +194,8 @@ def openmeteo_status(conn, settings, now: int, since: int | None = None) -> dict
     used_24h = sum(g24.values())
     n_runs = conn.execute("SELECT COUNT(*) FROM run_log WHERE kind='hourly' AND started_at>=? AND status IN "
                           "('ok','partial')", (now - 86400,)).fetchone()[0]
-    reserve = max(float(limits.get("backfill_reserve_day", 3500)), 1.2 * g24["live"])
-    replay_per_day = max(0.0, per_day - reserve)
-    need = _replay_need(settings)
+    replay_per_day = max(0.0, per_day - replay_reserve(limits, g24["live"]))
+    need = _replay_need(conn)
     replay_next = replay_per_day if need is None else min(replay_per_day, need)
     total = g24["live"] + replay_next + g24["other"]
     out = {"as_of": _iso(now), "used_24h": round(used_24h, 1), "used_1h": round(used_1h, 1),
@@ -407,7 +398,7 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
         for k, v in (p.get("steps") or {}).items():
             steps.setdefault(k, v)
     finished = finished or time.time()
-    goals, results, events, used, details = [], [], [], {}, []
+    goals, results, events, used = [], [], [], {}
     skipped_run = False
     for p in parts:
         for g in p.get("goals") or []:
@@ -417,8 +408,6 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
         events += p.get("events") or []
         for k, v in (p.get("used") or {}).items():
             used[k] = round(used.get(k, 0) + float(v), 1)
-        if p.get("details"):
-            details.append(p["details"])
         skipped_run = skipped_run or bool(p.get("skipped_run"))
     bad = {k: v for k, v in steps.items() if v in ("failure", "cancelled")}
     for k, v in bad.items():
@@ -447,7 +436,6 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
         "goals": goals, "results": results, "counts": n, "events": events[:30], "steps": steps,
         "used": used, "openmeteo": openmeteo, "github": github, "github_used": used_gh,
         "billing": "public" if env.get("GITHUB_ACTIONS") == "true" else None,
-        "details": "\n\n".join(details)[:12000],
     }
 
 
@@ -524,8 +512,6 @@ def markdown(rep: dict) -> str:
         out.append(f"- GitHub API：這一小時剩 {gh['remaining']:,} / {gh['limit']:,}（{reset} 重置）")
     if rep.get("billing") == "public":
         out.append("- GitHub Actions：公開 repo 的標準 runner 不限分鐘")
-    if rep.get("details"):
-        out += ["", "### 細節", "", rep["details"]]
     out.append("")
     return "\n".join(out)
 
@@ -533,9 +519,7 @@ def markdown(rep: dict) -> str:
 def save_history(rep: dict) -> bool:
     name = REPORT_ASSET.format(rep["workflow"])
     old = _download_json(name) or {}
-    slim = {k: v for k, v in rep.items() if k != "details"}
-    slim["details"] = (rep.get("details") or "")[:4000]
-    runs = [slim] + [r for r in (old.get("runs") or []) if r.get("run_id") != rep.get("run_id")]
+    runs = [rep] + [r for r in (old.get("runs") or []) if r.get("run_id") != rep.get("run_id")]
     return _upload_json(name, {"workflow": rep["workflow"], "runs": runs[:KEEP_RUNS]})
 
 
@@ -611,27 +595,6 @@ def kind_zh(kind: str) -> str:
             "cwa_town": "氣象署鄉鎮預報", "cwa_wrf": "氣象署 WRF 3 km"}.get(head, "回溯" if head.startswith("hc_") else kind)
 
 
-def replay_detail(out: dict | None) -> tuple[str, str]:
-    """('ok' | 'failed' | 'skipped', text) for a backfill.step result."""
-    if not out:
-        return "skipped", "這一輪沒有執行"
-    if out.get("error"):
-        return "failed", out["error"]
-    done = [d for d in out.get("days") or [] if d.get("predictions")]
-    bad = [d for d in out.get("days") or [] if d.get("error")]
-    bits = []
-    if done:
-        bits.append("補了 " + "、".join(f"{d['date']}（{d.get('spots', '?')} 個地點）" for d in done))
-    if bad:
-        bits.append("失敗 " + "、".join(f"{d['date']}（{str(d['error'])[:80]}）" for d in bad))
-    if out.get("stopped"):
-        bits.append(f"暫停：{out['stopped']}")
-    pending = out.get("pending")
-    bits.append(f"還缺 {pending} 天" if pending else "範圍內沒有缺的日子")
-    status = "failed" if bad and not done else ("ok" if done or not pending else "skipped")
-    return status, "；".join(bits)
-
-
 def _fetches(conn, since: int, errors: dict) -> list[tuple[str, str, str]]:
     ok: dict[str, float] = {}
     out = []
@@ -652,14 +615,15 @@ def _fetches(conn, since: int, errors: dict) -> list[tuple[str, str, str]]:
     return out
 
 
-def runner_part(kind: str, ctx, started: int, error: str | None = None, since: int | None = None) -> Part:
-    """The report piece of one runner.run (hourly, nightly, backfill): its steps, what it spent, what is left."""
+def runner_part(kind: str, ctx, started: int, error: str | None = None) -> Part:
+    """The report piece of one runner.run (hourly, nightly): its steps, what it spent, what is left."""
+    from . import backfill
+
     s, conn, f = ctx.settings, ctx.conn, getattr(ctx, "facts", {}) or {}
-    since = since or started
+    since = started
     p = Part(kind)
-    hc = s.models.get("hindcast") or {}
     fmt = {"spots": f.get("spots", len(s.active_sites)), "horizon": s.models.get("horizon_hours", "?"),
-           "replay_days": hc.get("days_per_run", 2)}
+           "days_back": (f.get("replay") or {}).get("days_back") or (s.models.get("hindcast") or {}).get("default_days")}
     for g in GOALS.get(kind, []):
         p.goal(g.format(**fmt))
     details = {
@@ -667,16 +631,15 @@ def runner_part(kind: str, ctx, started: int, error: str | None = None, since: i
         "score": f"{f['predictions']} 筆預報" if "predictions" in f else "",
         "capture_plan": f"{f['capture_entries']} 個鏡頭時段" if "capture_entries" in f else "",
         "obs_labels": f"這一輪新增標註 {ctx.new_labels} 筆" if getattr(ctx, "new_labels", None) is not None else "",
+        "physics": "、".join(f"{MODEL_ZH.get(m, m)} {a:.2f}→{b:.2f}" for m, (a, b) in (f.get("weights") or {}).items()),
     }
     for name, st in (ctx.steps or {}).items():
-        if kind == "backfill" and st.get("ok"):   # backfill_job's own part says what each step achieved
-            continue
         head, _, fam = name.partition("_") if name.startswith(("rollback_", "retrain_", "calibration_")) else (name, "", "")
         label = {"rollback": "檢查是否退回機率校準", "retrain": "訓練機率校準", "calibration": "機率校準"}.get(head, STEP_ZH.get(name, name))
         label = f"{label}（{ {'FIRE': '火燒雲', 'SEA': '雲海', 'GLAZE': '琉璃光'}.get(fam, fam) }）" if fam else label
         if name == "replay" and st.get("ok"):
-            status, text = replay_detail(f.get("replay"))
-            p._add(status, label, text)
+            for status, target, text in backfill.report_lines(f.get("replay")):
+                p._add(status, target, text)
         elif name == "ingest" and st.get("ok"):
             for status, target, text in _fetches(conn, started, getattr(ctx, "fetch_errors", {})):
                 p._add(status, target, text)
@@ -684,11 +647,6 @@ def runner_part(kind: str, ctx, started: int, error: str | None = None, since: i
             p.ok(label, details.get(name, ""))
         else:
             p.failed(label, st.get("error") or "")
-    if kind == "nightly":
-        rs = db.loads(db.get_meta(conn, "replay_status")) or {}
-        if rs and int(rs.get("at") or 0) >= since:
-            status, text = replay_detail(rs)
-            p._add(status, "回溯（每晚）", text)
     if error:
         p.failed("整輪執行", error.strip().splitlines()[-1][:300])
     for n in [n for n in (ctx.notes or []) if "改用上一輪" not in n][:10]:   # fetch fallbacks are results already

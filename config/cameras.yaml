@@ -1,7 +1,8 @@
 # 影像來源與擷取設定。
 # 正式來源：交通部公路局「省道交控路側設備資料」（data.gov.tw 29817，政府資料開放授權條款-第1版），
 # 清單內多數鏡頭附 /snapshot 靜態快照網址。YouTube 直播依其服務條款不得自動擷取，capture 一律為 none。
-# 啟用前都在白天實際打開過畫面（記錄在 camera_shortlist.yaml）；夜間的快照只看得到路燈，不能用來判斷視野。
+# 啟用前都在白天實際打開過畫面（檢查結果寫在各支鏡頭上方的註解）；夜間的快照只看得到路燈，不能用來判斷視野。
+# capture: none 的官方直播只當連結，列在網頁各攝影點的「即時影像」。
 sources:
   thb:
     list_url: https://thbapp.thb.gov.tw/opendata/cctv/info/cctvs.xml
@@ -181,7 +182,7 @@ cameras:
     source: 交通部公路局
     license: 政府資料開放授權條款-第1版
 
-  # ---- 官方直播：只列連結供人工抽查（YouTube 服務條款不允許自動擷取）
+  # ---- 官方直播：只當連結，列在網頁各攝影點的「即時影像」（YouTube 服務條款不允許自動擷取）
   - id: bali_left_bank_stream
     site_id: s25160_121433
     page: https://newtaipei.travel/en/live-camera/18

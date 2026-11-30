@@ -24,7 +24,7 @@ defaults:
 
 jobs:
   capture:
-    runs-on: ${{ vars.SKYGLOW_CAPTURE_RUNNER || vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
       PYTHONPATH: ${{ github.workspace }}/src

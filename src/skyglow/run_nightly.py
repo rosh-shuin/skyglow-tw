@@ -1,6 +1,6 @@
-"""Nightly learning.
+"""Nightly learning: replay the missing past days the call budget allows, label them, learn (pipeline.nightly).
 
-  python -m skyglow.run_nightly            run now
+  python -m skyglow.run_nightly            run now (the backfill workflow; --days-back N --max-days M)
   python -m skyglow.run_nightly --if-due   run only between 03:00 and 06:00 Taipei time when it has not run since
                                            03:00 today (or at any hour after 30 hours without one); used by the
                                            hourly workflow, so a delayed or dropped schedule cannot skip a day
@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import backfill, db, pipeline, settings as settings_mod, timeutil
+from . import db, pipeline, settings as settings_mod, timeutil
 from .runner import run
 
 
@@ -29,9 +29,9 @@ def due(conn, now: int) -> bool:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m skyglow.run_nightly")
     ap.add_argument("--if-due", action="store_true")
-    ap.add_argument("--backfill-days", type=int, default=30)
+    ap.add_argument("--days-back", type=int, default=0, help="replay range in days (0 = hindcast.default_days)")
+    ap.add_argument("--max-days", type=int, default=0, help="replay at most this many days (0 = as the budget allows)")
     args = ap.parse_args(argv)
-    t0 = timeutil.now_ts()
     if args.if_due:
         s = settings_mod.load()
         conn = db.connect(s.db_path)
@@ -49,12 +49,7 @@ def main(argv: list[str] | None = None) -> int:
                 when = f"上次 {timeutil.to_local(last):%m-%d %H:%M} 跑過；" if last else ""
                 runreport.Part("nightly").skipped("每晚學習", when + "每天 03:00–06:00 之間跑一次（超過 30 小時沒跑則隨時補跑）").save()
             return 0
-    if args.backfill_days > 0:
-        try:
-            backfill.main(["--days", str(args.backfill_days)])
-        except Exception as exc:  # gap filling is budget-limited and resumes the next night
-            print(f"backfill: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return run("nightly", pipeline.nightly, since=t0)
+    return run("nightly", lambda ctx: pipeline.nightly(ctx, args.days_back or None, args.max_days))
 
 
 if __name__ == "__main__":

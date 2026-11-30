@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import random
 import time
 from pathlib import Path
@@ -10,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from skyglow import cameras, db, maintenance, timeutil
-from skyglow.ingest import cctv, frames
+from skyglow.ingest import cctv, frames, inbox
 from skyglow.label import image_features, judges, review_sheet
 from skyglow.verify import backtest
 
@@ -123,26 +122,13 @@ def test_fetch_image_reads_snapshot_and_mjpeg():
         cctv.fetch_image("https://x/page", 5, lambda u, t: ("text/html", [b"<html>no</html>"], None))
 
 
-def test_youtube_streams_are_refused(settings):
-    for url in ("https://www.youtube.com/watch?v=di-4DCblWq4", "https://youtu.be/di-4DCblWq4",
-                "https://m.youtube.com/live/abc"):
-        with pytest.raises(ValueError):
-            cameras.resolve(settings, {"id": "x", "capture": "ffmpeg", "stream": url})
-    assert cameras.resolve(settings, {"id": "x", "capture": "ffmpeg", "stream": "rtsp://192.168.1.20/live"}) == \
-        ("ffmpeg", "rtsp://192.168.1.20/live")
-    with pytest.raises(RuntimeError):
-        cameras.resolve(settings, {"id": "x", "capture": "ytdlp", "stream": "https://www.youtube.com/watch?v=x"})
-
-
-def test_newest_in_folder(tmp_path):
-    old, new = tmp_path / "a.jpg", tmp_path / "b.jpg"
-    old.write_bytes(jpeg("dark"))
-    new.write_bytes(jpeg("clear"))
-    now = time.time()
-    os.utime(old, (now - 900, now - 900))
-    os.utime(new, (now - 60, now - 60))
-    assert cctv.newest_in_folder(tmp_path, now, 300) == new
-    assert cctv.newest_in_folder(tmp_path, now + 1000, 300) is None
+def test_only_highway_snapshots_are_captured(settings):
+    """公路局 snapshots are the only automatic source: a YouTube live stream (capture: none) is a link, never grabbed."""
+    for cam in ({"id": "x", "capture": "none", "stream": "https://www.youtube.com/watch?v=di-4DCblWq4"},
+                {"id": "x", "capture": "ffmpeg", "stream": "https://youtu.be/di-4DCblWq4"},
+                {"id": "x", "capture": "ytdlp", "stream": "https://www.youtube.com/watch?v=x"}):
+        with pytest.raises(RuntimeError):
+            cameras.grab_bytes(settings, cam, time.time(), lambda u, t: pytest.fail("nothing may be fetched"))
 
 
 def test_real_list_parses_and_finds_the_hehuan_cameras():
@@ -175,19 +161,15 @@ def test_discover_approve_and_capture(hehuan):
     day = timeutil.parse_iso("2026-11-19T10:00:00+08:00")         # discovery needs a daylight picture
     out = cameras.discover(settings, [WULING], None, 8, 12, web, day, sleep_s=0)
     assert out["candidates"] == 12 and out["with_image"] == 12      # 13 cameras lie within 8 km; 12 is the limit
-    rows = list(__import__("csv").DictReader(open(out["csv"], encoding="utf-8-sig")))
-    first = rows[0]
-    assert first["cctv_id"] == "CCTV-26-014A-031-001" and float(first["sky_score"]) > 0.3
-    assert first["suggested_use"] == "SEA"                          # 武嶺 is a cloud-sea spot only in the sheet
-    dark = next(r for r in rows if r["cctv_id"] == "CCTV-26-014A-032-001")
-    assert float(dark["sky_score"]) < 0.1 and dark["suggested_use"] == "" and "全黑" in dark["hint"]
     cand = json.loads(open(out["json"], encoding="utf-8").read())["candidates"]
-    c0 = next(c for c in cand if c["cctv_id"] == first["cctv_id"])
-    assert c0["side"] in cameras.COMPASS and 0 <= c0["bearing_deg"] < 360 and c0["width"] > 0 and c0["bytes"] > 0
-    page = open(out["html"], encoding="utf-8").read()
-    assert "python -m skyglow.cameras approve" in page and "CCTV-26-014A-029-001" in page
-    assert 'value="GLAZE"' not in page  # 武嶺沒有設定琉璃光，不提供這個選項
-    assert os.path.exists(out["sheet"])
+    first = cand[0]
+    assert first["cctv_id"] == "CCTV-26-014A-031-001" and first["sky_score"] > 0.3
+    assert first["suggested_use"] == "SEA"                          # 武嶺 is a cloud-sea spot only in the sheet
+    dark = next(c for c in cand if c["cctv_id"] == "CCTV-26-014A-032-001")
+    assert dark["sky_score"] < 0.1 and dark["suggested_use"] == "" and "全黑" in dark["hint"]
+    assert first["side"] in cameras.COMPASS and 0 <= first["bearing_deg"] < 360 and first["width"] > 0 and first["bytes"] > 0
+    assert sorted(p.name for p in settings.home.iterdir() if p.name.startswith("camera_candidates")) == \
+        ["camera_candidates.json"]                                  # the pictures themselves are not kept
     # a spot with no camera inside the radius still gets the closest one(s), with their distance
     far = cameras.discover(settings, [WULING], None, 0.1, 12, web, day, sleep_s=0)
     assert far["candidates"] == 1
@@ -210,9 +192,14 @@ def test_discover_approve_and_capture(hehuan):
     sea_now = [e for e in entries if e["phenomenon"] == "SEA" and e["start_ts"] <= t <= e["end_ts"]]
     want = {"hehuan_xiaofengkou", "hehuan_snow_gauge_32k781", "hehuan_crystal_32k", "CCTV-26-014A-029-001"}
     assert {e["camera_id"] for e in sea_now} == want
-    assert frames.capture_due(settings, conn, t, web) == 4
-    assert frames.capture_due(settings, conn, t + 60, web) == 0
-    assert frames.capture_due(settings, conn, t + 600, web) == 4
+    plan = frames.load_plan(settings.home / "capture_plan.json")
+    sink = frames.BundleSink(settings.home / "bundles", None)       # what the capture job does
+    assert frames.run_once(settings, plan, t, sink, web) == 4
+    assert frames.run_once(settings, plan, t + 60, sink, web) == 0
+    assert frames.run_once(settings, plan, t + 600, sink, web) == 4
+    sink.flush()
+    for b in sink.files:                                            # what the next hourly run does
+        inbox.ingest_bundle(conn, b, t + 700)
     rows = conn.execute("SELECT * FROM frame WHERE ok=1").fetchall()
     assert len(rows) == 8 and all(r["phenomenon"] == "SEA" for r in rows)
     f = db.loads(rows[0]["features"])
@@ -236,11 +223,12 @@ def _window(conn, site, phen, key, start, end, ref=None):
     return wid
 
 
-def _frames(conn, tmp, cam, wid, phen, kind, times, seed=0):  # generated images, see FakeWeb
+def _frames(conn, tmp, cam, wid, phen, kind, times, seed=0):  # generated images, see FakeWeb; stored as bundles are
     for i, ts in enumerate(times):
-        p = tmp / f"{cam}_{wid.replace('|', '_')}_{i}.jpg"
-        p.write_bytes(jpeg(kind, seed + i))
-        frames.store(conn, {"id": cam}, [{"window_id": wid, "phenomenon": phen}], ts, p)
+        f = image_features.frame_features(io.BytesIO(jpeg(kind, seed + i)))
+        conn.execute("""INSERT INTO frame(camera_id, window_id, ts, path, colorfulness, warm_ratio, mean_v, ok, error,
+                     features, phenomenon) VALUES (?,?,?,'',?,?,?,1,NULL,?,?)""",
+                     (cam, wid, ts, f["colorfulness"], f["warm_ratio"], f["mean_v"], db.dumps(f), phen))
 
 
 def _day(date: str, hh: int, mm: int = 0) -> int:
@@ -302,8 +290,8 @@ def test_judges_learn_from_spot_checks_and_unlock(settings, conn, tmp_path, came
     allowed, ag = backtest.allowed_sources(conn, settings.scoring["calibration"])
     assert "webcam_sea" in allowed and ag["by_source"]["webcam_sea"]["rate"] >= 0.85
     assert "webcam_glaze" not in allowed
-    page = review_sheet.build(conn, settings, now, days=40)
-    assert page.exists() and "產生 reports.csv 列" in page.read_text(encoding="utf-8")
+    queue = review_sheet.candidates(conn, settings, now, days=40)   # what the 判讀與資料 page offers next
+    assert all(c["window_id"].startswith(KUNYANG) for c in queue)
 
 
 def test_review_queue_leaves_out_sent_windows_and_retired_spots(settings, conn, tmp_path, monkeypatch, camera_history):
@@ -334,17 +322,6 @@ def test_trust_switch_and_too_few_checks(settings, conn):
     assert "obs_station" in backtest.calibration_sources(conn, cfg, "SEA")
 
 
-def test_feature_definitions_match_legacy_fire_stats(tmp_path):
-    from skyglow.label import fire_color
-
-    p = tmp_path / "x.jpg"
-    p.write_bytes(jpeg("glaze", 3))
-    a = fire_color.frame_stats(p, (0.0, 0.0, 1.0, 0.45))
-    b = image_features.frame_features(p, (0.0, 0.0, 1.0, 0.45))
-    for k in ("colorfulness", "warm_ratio", "mean_v"):
-        assert a[k] == pytest.approx(b[k], rel=1e-9)
-
-
 def test_retention_thins_unchecked_windows_only(settings, conn, tmp_path):
     now = _day("2026-12-31", 12)
     old = _day("2026-11-01", 7)
@@ -359,7 +336,6 @@ def test_retention_thins_unchecked_windows_only(settings, conn, tmp_path):
     assert res["frames"] == 3
     left = {r["window_id"]: r["n"] for r in conn.execute("SELECT window_id, COUNT(*) AS n FROM frame GROUP BY window_id")}
     assert left == {w1: 3, w2: 6}
-    assert sum(1 for p in tmp_path.glob("cam_b_*")) == 9
 
 
 def test_bearing_and_compass():
@@ -369,22 +345,20 @@ def test_bearing_and_compass():
 
 
 
-def test_hand_checked_shortlist_is_published(settings):
-    """config/camera_shortlist.yaml (the views opened on 2026-11-28) reaches the ops page with approval state."""
+def test_official_streams_are_spot_links_only(settings):
+    """capture: none cameras (YouTube live streams, config/cameras.yaml) appear as links on their spot's forecast and
+    are never captured or listed as active cameras."""
     from skyglow import publish
 
-    sl = publish.camera_shortlist(settings)
-    cams = sl["cameras"]
-    assert sl["checked_at"] == "2026-11-28 16:05" and len(cams) == 19
-    by_id = {c["id"]: c for c in cams}
-    assert by_id["CCTV-12-0610-002-001"]["verdict"] == "推薦" and by_id["CCTV-12-0610-002-001"]["use"] == ["FIRE_SS"]
-    assert by_id["CCTV-26-014A-032-003"]["approved"] is True   # 水晶宮旁, configured in cameras.yaml
-    assert by_id["CCTV-26-014A-031-001"]["approved"] is False  # 武嶺亭: retired, its view is mostly the parking lot
-    assert by_id["dY2cRNr5Buw"]["kind"] == "stream" and by_id["dY2cRNr5Buw"]["url"].startswith("https://www.youtube.com/")
-    # no cached highway list in a fresh home: no snapshot links are made up
-    assert all(c.get("snapshot_url") is None and c.get("in_list") is None for c in cams if c["kind"] == "thb")
-    sites = {s.id for s in settings.sites}
-    assert {c["site_id"] for c in cams} <= sites
+    links = {}
+    for c in cameras.load_all(settings):
+        if not cameras.active(c) and c.get("stream"):
+            links.setdefault(c["site_id"], []).append(c)
+    assert links and all(c["capture"] == "none" for v in links.values() for c in v)
+    site = next(x for x in settings.sites if x.id in links)
+    out = publish.site_links(site, links)
+    assert [x["url"] for x in out if x["label"].startswith("即時影像")] == [c["stream"] for c in links[site.id]]
+    assert all("即時影像" not in x["label"] for x in publish.site_links(site, {}))
 
 
 def test_thb_stand_in_pictures_are_not_frames():

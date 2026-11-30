@@ -1,8 +1,9 @@
-# Backfill and learning (python -m skyglow.backfill_job):
-#   replay every missing day of the last N days for the sunrise/sunset spots with an airport (days and spots already in
-#   the database are skipped), label them with airport reports, run the learning steps, and report the days added and
-#   the Open-Meteo calls spent and left (job summary, and the 判讀與資料 page after the hourly run it starts).
-# The replay stops where the call budget stops it, so pressing it twice in a row costs nothing extra.
+# Backfill and learning on demand: the same run as the nightly learning (python -m skyglow.run_nightly), started now.
+#   Replays every missing day of the last N days for the sunrise/sunset spots with an airport (days and spots already in
+#   the database are skipped), labels them with airport reports, learns, and reports the days added and the Open-Meteo
+#   calls spent and left (job summary, and the 判讀與資料 page after the hourly run it starts).
+# The nightly does this by itself once a day; the replay stops where the call budget stops it, so a second press right
+# after the first costs nothing extra.
 name: backfill
 
 on:
@@ -16,12 +17,6 @@ on:
         description: "At most this many days this run (0 = as many as the call budget allows)"
         required: false
         default: "0"
-      learn:
-        description: "Run the learning steps after the replay"
-        type: boolean
-        default: true
-  schedule:
-    - cron: "13 5 * * *"   # 13:13 Taipei time, after the night's live fetches; best effort like every schedule
 
 permissions:
   contents: write
@@ -29,7 +24,7 @@ permissions:
 
 jobs:
   backfill:
-    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:            # the same group as the hourly forecast: one job writes the state at a time
       group: skyglow-state
@@ -63,11 +58,7 @@ jobs:
         env:
           DAYS_BACK: ${{ inputs.days_back || '90' }}
           MAX_DAYS: ${{ inputs.max_days || '0' }}
-          LEARN: ${{ github.event_name == 'workflow_dispatch' && inputs.learn == false && 'no' || 'yes' }}
-        run: |
-          extra=""
-          if [ "$LEARN" = "no" ]; then extra="--no-learn"; fi
-          python -m skyglow.backfill_job --days-back "$DAYS_BACK" --max-days "$MAX_DAYS" $extra
+        run: python -m skyglow.run_nightly --days-back "$DAYS_BACK" --max-days "$MAX_DAYS"
       - name: Save state
         id: push
         if: always() && steps.pull.outcome == 'success'

@@ -6,9 +6,6 @@ from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
 UTC = timezone.utc
-WEEKDAYS = "一二三四五六日"
-
-
 def parse_iso(text: str) -> int:
     dt = datetime.fromisoformat(text)
     if dt.tzinfo is None:
@@ -55,10 +52,6 @@ def stamp(ts: float) -> str:
 
 def floor_hour(ts: float) -> int:
     return int(ts // 3600 * 3600)
-
-
-def local_midnight(d: date) -> int:
-    return int(datetime(d.year, d.month, d.day, tzinfo=TPE).timestamp())
 
 
 def local_datetime_ts(day: str, hhmm: str) -> int:

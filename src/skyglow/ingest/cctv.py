@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import time
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 from ..mathutil import haversine_km
 
@@ -126,17 +125,6 @@ def fetch_image(url: str, timeout: float = 15.0, opener=None) -> bytes:
     if is_placeholder(data):
         raise ValueError("公路局替代圖（鏡頭維修中或沒有訊號），不是即時畫面")
     return data
-
-
-def newest_in_folder(folder: str | Path, now: float, max_age_s: float) -> Path | None:
-    best = None
-    for p in Path(folder).glob("*"):
-        if p.suffix.lower() not in (".jpg", ".jpeg", ".png") or not p.is_file():
-            continue
-        m = p.stat().st_mtime
-        if now - m <= max_age_s and (best is None or m > best[0]):
-            best = (m, p)
-    return best[1] if best else None
 
 
 def polite_sleep(seconds: float) -> None:

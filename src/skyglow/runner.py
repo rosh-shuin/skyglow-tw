@@ -10,16 +10,9 @@ from . import db, pipeline, redact, runreport, settings as settings_mod, timeuti
 from .ingest import transport as net
 
 
-def write_heartbeat(home, run_id: str, kind: str, status: str) -> None:
-    path = home / "heartbeat.json" if kind == "hourly" else home / f"heartbeat_{kind}.json"
-    path.write_text(json.dumps({"run_id": run_id, "kind": kind, "status": status, "finished_at": int(time.time())}),
-                    encoding="utf-8")
-
-
-def run(kind: str, fn, since: int | None = None) -> int:
-    """Run one pipeline (hourly, nightly, backfill) with its run_log record; inside GitHub Actions it also leaves its
-    piece of the workflow's report (skyglow.runreport). `since`: count Open-Meteo calls from then (run_nightly starts
-    its gap filling before this run)."""
+def run(kind: str, fn) -> int:
+    """Run one pipeline (hourly, nightly) with its run_log record; inside GitHub Actions it also leaves its piece of
+    the workflow's report (skyglow.runreport)."""
     s = settings_mod.load()
     conn = db.connect(s.db_path)
     now = timeutil.now_ts()
@@ -43,11 +36,10 @@ def run(kind: str, fn, since: int | None = None) -> int:
     conn.commit()
     if runreport.report_dir(create=False) is not None:
         try:
-            runreport.runner_part(kind, ctx, now, error, since).save()
+            runreport.runner_part(kind, ctx, now, error).save()
         except Exception as exc:  # the report must never fail the run
             print(f"runreport: {type(exc).__name__}: {redact.text(str(exc))[:200]}", file=sys.stderr)
     conn.close()
-    write_heartbeat(s.home, run_id, kind, status)
     summary = {"run_id": run_id, "status": status, "steps": ctx.steps, "background": ctx.background,
                "notes": ctx.notes[:20]}
     print(json.dumps(summary, ensure_ascii=False, indent=1))

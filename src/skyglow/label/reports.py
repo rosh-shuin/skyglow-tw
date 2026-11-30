@@ -8,8 +8,6 @@ from ..settings import PHENOMENA
 from ..windows import FIRE, make_id
 
 TRUE = {"1", "true", "yes", "y"}
-REVIEWED_FILE = "reviewed.csv"     # labels/reviewed.csv: every spot-check row that reached a GitHub issue
-REVIEWED_HEADER = ["window_id", "site_id", "phenomenon", "date", "hour", "outcome", "grade", "issue", "recorded_at", "note"]
 
 
 def window_of(row: dict) -> str | None:
@@ -29,12 +27,13 @@ def window_of(row: dict) -> str | None:
 
 
 def reviewed_ids(labels_dir: Path) -> set[str]:
-    """Windows already sent in a spot-check issue (answered, 看不出來 or rejected): they are not offered again."""
-    path = Path(labels_dir) / REVIEWED_FILE
+    """Windows already sent in a spot-check issue (rows of labels/reports.csv, answered or 看不出來): not offered
+    again."""
+    path = Path(labels_dir) / "reports.csv"
     if not path.exists():
         return set()
     with path.open(encoding="utf-8-sig", newline="") as f:
-        return {(r.get("window_id") or "").strip() for r in csv.DictReader(f)} - {""}
+        return {w for w in (window_of(r) for r in csv.DictReader(f)) if w}
 
 
 def parse_row(row: dict, site_ids: set[str]) -> dict:
@@ -78,7 +77,7 @@ def import_csv(conn, path: Path, site_ids: set[str], now: int, quality: float) -
     n = 0
     with path.open(encoding="utf-8-sig", newline="") as f:
         for line, row in enumerate(csv.DictReader(f), start=2):
-            if not any((v or "").strip() for v in row.values()):
+            if not (row.get("grade") or "").strip():   # empty, or 看不出來: seen, not a label
                 continue
             try:
                 d = parse_row(row, site_ids)

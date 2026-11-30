@@ -1,10 +1,7 @@
-"""Camera registry: discovery of official CCTV near each site, one-time approval, URL refresh.
+"""Camera registry: discovery of official CCTV near each site, one-time approval (from the issue intake), the
+nightly list refresh.
 
     python -m skyglow.cameras discover [--radius-km 3] [--site s24137_121275] [--around 24.13,121.27]
-    python -m skyglow.cameras approve CCTV-26-014A-031-001 --site wuling --use SEA,GLAZE,FIRE_SR
-    python -m skyglow.cameras list
-    python -m skyglow.cameras remove CCTV-26-014A-031-001
-    python -m skyglow.cameras refresh
 
 Approved cameras live in config/cameras_approved.json (committed to the repository), next to the manual list in
 config/cameras.yaml. Raw images are never published; camera_candidates.json carries an encrypted thumbnail only when
@@ -13,16 +10,12 @@ a viewing key (SKYGLOW_VIEW_KEY) is configured.
 from __future__ import annotations
 
 import argparse
-import csv
-import html
+import io
 import json
 import math
 import os
-import shutil
-import subprocess
 import sys
 import time
-import urllib.parse
 from pathlib import Path
 
 from . import crypto, settings as settings_mod, timeutil
@@ -51,10 +44,7 @@ def approved_path(settings) -> Path:
 def load_approved(settings) -> list[dict]:
     path = approved_path(settings)
     if not path.exists():
-        legacy = settings.home / APPROVED  # older self-hosted installs kept the list in SKYGLOW_HOME
-        if not legacy.exists():
-            return []
-        path = legacy
+        return []
     return json.loads(path.read_text(encoding="utf-8")).get("cameras", [])
 
 
@@ -133,53 +123,23 @@ def thb_records(settings, opener=None, max_age_h: float = 24.0, force: bool = Fa
 
 
 def resolve(settings, cam: dict, opener=None) -> tuple[str, str]:
-    method = cam.get("capture", "none")
-    if method == "thb":
-        rec = next((r for r in thb_records(settings, opener) if r["id"] == cam["cctv_id"]), None)
-        if rec is None:
-            raise RuntimeError(f"{cam['cctv_id']} is no longer in the 公路局 CCTV list")
-        if rec.get("snapshot_url"):
-            return "snapshot", rec["snapshot_url"]
-        if rec.get("stream_url"):
-            return "mjpeg", rec["stream_url"]
-        raise RuntimeError(f"{cam['cctv_id']} has no image URL")
-    if method == "snapshot_url":
-        return "snapshot", cam["snapshot_url"]
-    if method == "mjpeg":
-        return "mjpeg", cam["stream"]
-    if method == "folder":
-        return "folder", cam["folder"]
-    if method == "ffmpeg":
-        if _is_youtube(cam["stream"]):
-            raise ValueError("YouTube 依服務條款不得自動擷取；請改用官方快照網址或自有鏡頭")
-        return "ffmpeg", cam["stream"]
-    raise RuntimeError(f"capture method {method!r} is disabled")
-
-
-def _is_youtube(url: str) -> bool:
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+    """The picture URL of a 公路局 camera from the day's list: its /snapshot address, else its MJPEG stream. 公路局
+    snapshots are the only automatic source (YouTube live streams may not be captured, by their terms of service)."""
+    if cam.get("capture") != "thb":
+        raise RuntimeError(f"capture method {cam.get('capture')!r} is not used")
+    rec = next((r for r in thb_records(settings, opener) if r["id"] == cam["cctv_id"]), None)
+    if rec is None:
+        raise RuntimeError(f"{cam['cctv_id']} is no longer in the 公路局 CCTV list")
+    if rec.get("snapshot_url"):
+        return "snapshot", rec["snapshot_url"]
+    if rec.get("stream_url"):
+        return "mjpeg", rec["stream_url"]
+    raise RuntimeError(f"{cam['cctv_id']} has no image URL")
 
 
 def grab_bytes(settings, cam: dict, now: float, opener=None) -> bytes:
-    kind, target = resolve(settings, cam, opener)
-    timeout = float((cfg(settings).get("capture") or {}).get("timeout_s", 15))
-    if kind in ("snapshot", "mjpeg"):
-        return cctv.fetch_image(target, timeout, opener)
-    if kind == "folder":
-        p = cctv.newest_in_folder(target, now, float(cam.get("max_age_s", 300)))
-        if p is None:
-            raise RuntimeError(f"no image newer than {cam.get('max_age_s', 300)} s in {target}")
-        return p.read_bytes()
-    # ffmpeg: one frame from an HLS / RTSP stream you are allowed to read (e.g. your own IP camera).
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("ffmpeg not found on PATH")
-    out = subprocess.run([ffmpeg, "-loglevel", "error", "-i", target, "-frames:v", "1", "-f", "image2",
-                          "-c:v", "mjpeg", "pipe:1"], capture_output=True, timeout=60, check=True)
-    if cctv.image_kind(out.stdout) is None:
-        raise RuntimeError("ffmpeg returned no image")
-    return out.stdout
+    _, target = resolve(settings, cam, opener)
+    return cctv.fetch_image(target, float((cfg(settings).get("capture") or {}).get("timeout_s", 15)), opener)
 
 
 COMPASS = ("北", "東北", "東", "東南", "南", "西南", "西", "西北")
@@ -230,8 +190,6 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
         if site_ids and site.id not in site_ids:
             continue
         targets.append((site.id, site.lat, site.lon, site))
-    folder = settings.home / "camera_candidates"
-    folder.mkdir(parents=True, exist_ok=True)
     key = crypto.view_key()
     thumbs: dict[str, str] = {}
     rows = []
@@ -245,27 +203,24 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
                    "mile": rec["mile"], "lat": rec["lat"], "lon": rec["lon"],
                    "bearing_deg": round(brg), "side": compass(brg),
                    "snapshot_url": rec["snapshot_url"] or "", "stream_url": rec["stream_url"] or "",
-                   "image": "", "width": None, "height": None, "bytes": None, "checked_at": int(time.time()),
+                   "image": False, "width": None, "height": None, "bytes": None, "checked_at": int(time.time()),
                    "sky_score": None, "sun_alt_deg": round(sun.geometric_elevation(rec["lat"], rec["lon"], now), 1),
                    "mean_v": None, "suggested_use": "", "hint": "", "error": ""}
             url = rec["snapshot_url"] or rec["stream_url"]
-            try:
+            try:   # the picture stays in memory: only its measurements (and an encrypted thumbnail) are kept
                 data = cctv.fetch_image(url, 20.0, opener)
-                img = folder / f"{rec['id']}.jpg"
-                img.write_bytes(data)
-                row["image"] = img.name
-                row["bytes"] = len(data)
+                row["image"], row["bytes"] = True, len(data)
                 try:
                     from PIL import Image
 
-                    with Image.open(img) as im:
+                    with Image.open(io.BytesIO(data)) as im:
                         row["width"], row["height"] = im.size
                 except Exception:
                     pass
                 if key is not None:
                     thumbs[rec["id"]] = crypto.b64(crypto.encrypt(key, crypto.thumbnail(data, 360)))
-                row["sky_score"] = image_features.sky_score(img)
-                row["mean_v"] = round(image_features.frame_features(img)["global"]["mean_v"], 3)
+                row["sky_score"] = image_features.sky_score(io.BytesIO(data))
+                row["mean_v"] = round(image_features.frame_features(io.BytesIO(data))["global"]["mean_v"], 3)
             except Exception as exc:
                 row["error"] = str(exc)[:160]
             if site is not None:
@@ -273,13 +228,6 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
                 row["suggested_use"] = ",".join(use)
             rows.append(row)
             cctv.polite_sleep(sleep_s)
-    csv_path = settings.home / "camera_candidates.csv"
-    with csv_path.open("w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["site_id"])
-        w.writeheader()
-        w.writerows(rows)
-    html_path = write_candidates_html(settings, rows, now)
-    sheet = write_contact_sheet(folder, rows, settings.home / "camera_candidates.jpg")
     json_path = write_candidates_json(settings, rows, thumbs, now)
     by_site: dict = {}
     for name, *_ in targets:
@@ -290,9 +238,8 @@ def discover(settings, site_ids=None, around=None, radius_km=None, limit=None, o
         b["ok"] += 1 if r["image"] else 0
         b["sky"] += 1 if (r["sky_score"] or 0) >= 0.25 else 0
         b["error"] = b["error"] or r["error"]
-    return {"candidates": len(rows), "csv": str(csv_path), "html": str(html_path), "sheet": str(sheet) if sheet else None,
-            "json": str(json_path), "with_image": sum(1 for r in rows if r["image"]), "radius_km": radius_km,
-            "by_site": by_site}
+    return {"candidates": len(rows), "json": str(json_path), "with_image": sum(1 for r in rows if r["image"]),
+            "radius_km": radius_km, "by_site": by_site}
 
 
 def discover_part(settings, out: dict, around=None):
@@ -324,66 +271,6 @@ def write_candidates_json(settings, rows: list[dict], thumbs: dict[str, str], no
     out = [{**{k: r.get(k) for k in keys}, "thumb": thumbs.get(r["cctv_id"])} for r in rows]
     path = settings.home / "camera_candidates.json"
     path.write_text(json.dumps({"generated_at": now, "candidates": out}, ensure_ascii=False), encoding="utf-8")
-    return path
-
-
-def write_contact_sheet(folder: Path, rows: list[dict], out: Path, tile=(320, 180), cols: int = 3) -> Path | None:
-    from PIL import Image, ImageDraw
-
-    imgs = [r for r in rows if r["image"]]
-    if not imgs:
-        return None
-    rows_n = (len(imgs) + cols - 1) // cols
-    sheet = Image.new("RGB", (cols * tile[0], rows_n * (tile[1] + 22)), (255, 255, 255))
-    draw = ImageDraw.Draw(sheet)
-    for i, r in enumerate(imgs):
-        x, y = (i % cols) * tile[0], (i // cols) * (tile[1] + 22)
-        with Image.open(folder / r["image"]) as im:
-            sheet.paste(im.convert("RGB").resize(tile), (x, y))
-        draw.text((x + 4, y + tile[1] + 4), f"{r['cctv_id']}  {r['distance_km']} km  sky {r['sky_score']}", fill=(0, 0, 0))
-    sheet.save(out, quality=85)
-    return out
-
-
-USE_NAME = {"FIRE_SS": "日落火燒雲", "FIRE_SR": "朝燒", "SEA": "雲海", "GLAZE": "琉璃光"}
-
-
-def write_candidates_html(settings, rows: list[dict], now: int) -> Path:
-    path = settings.home / "camera_candidates.html"
-    phen = {s.id: s.phenomena for s in settings.sites}
-    body = []
-    for i, r in enumerate(rows):
-        img = f'<img src="camera_candidates/{html.escape(r["image"])}" width="320">' if r["image"] else \
-            f'<div class="err">{html.escape(r["error"] or "沒有影像")}</div>'
-        picked = r["suggested_use"].split(",")
-        boxes = "".join(
-            f'<label><input type="checkbox" name="u{i}" value="{u}"{" checked" if u in picked else ""}>{USE_NAME[u]}</label>'
-            for u in ALL_USES if u in phen.get(r["site_id"], ALL_USES))
-        hint = f'<br><span class="hint">{html.escape(r.get("hint") or "")}</span>' if r.get("hint") else ""
-        body.append(f'<tr data-id="{html.escape(r["cctv_id"])}" data-site="{html.escape(r["site_id"])}">'
-                    f'<td>{img}</td><td><b>{html.escape(r["cctv_id"])}</b><br>{html.escape(r["road"] or "")} '
-                    f'{html.escape(r["mile"] or "")}<br>觀測點 {html.escape(r["site_id"])}・{r["distance_km"]} km'
-                    f'<br>天空分數 {r["sky_score"]}・太陽高度 {r["sun_alt_deg"]}°{hint}</td><td>{boxes}</td></tr>')
-    page = f"""<!doctype html><meta charset="utf-8"><title>候選鏡頭</title>
-<style>body{{font-family:sans-serif;margin:16px}}td{{vertical-align:top;padding:6px;border-bottom:1px solid #ddd}}
-.err{{width:320px;color:#a00}}.hint{{color:#8a5a00;font-size:13px}}label{{display:block;white-space:nowrap}}
-textarea{{width:100%;height:9em}}</style>
-<h2>候選鏡頭（{timeutil.iso_local(now)}，來源：交通部公路局，政府資料開放授權條款-第1版）</h2>
-<p>勾選每支鏡頭能判讀的現象：看得到太陽方向的天空才勾火燒雲；看得到山谷才勾雲海；夜間看得到山下燈光才勾琉璃光。
-預先勾選只是依「畫面上方有沒有天空」的粗略建議，看不出鏡頭方向，請逐張確認。按下按鈕後，把產生的指令貼到 runner 的 PowerShell 執行。</p>
-<table>{''.join(body)}</table>
-<p><button onclick="gen()">產生核准指令</button></p><textarea id="out"></textarea>
-<script>
-function gen() {{
-  const lines = [];
-  document.querySelectorAll("tr[data-id]").forEach((tr, i) => {{
-    const use = [...tr.querySelectorAll("input:checked")].map(x => x.value);
-    if (use.length) lines.push(`python -m skyglow.cameras approve ${{tr.dataset.id}} --site ${{tr.dataset.site}} --use ${{use.join(",")}}`);
-  }});
-  document.getElementById("out").value = lines.join("\\n");
-}}
-</script>"""
-    path.write_text(page, encoding="utf-8")
     return path
 
 
@@ -434,33 +321,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--site", action="append")
     d.add_argument("--around")
     d.add_argument("--limit", type=int)
-    a = sub.add_parser("approve")
-    a.add_argument("cctv_id")
-    a.add_argument("--site", required=True)
-    a.add_argument("--use", required=True)
-    r = sub.add_parser("remove")
-    r.add_argument("cam_id")
-    sub.add_parser("list")
-    sub.add_parser("refresh")
     args = ap.parse_args(argv)
     s = settings_mod.load()
     try:
-        if args.cmd == "discover":
-            around = tuple(float(v) for v in args.around.split(",")) if args.around else None
-            out = discover(s, args.site, around, args.radius_km, args.limit)
-            try:
-                discover_part(s, out, around).save()
-            except OSError as exc:
-                print(f"runreport: {exc}", file=sys.stderr)
-        elif args.cmd == "approve":
-            out = approve(s, args.cctv_id, args.site, [u.strip() for u in args.use.split(",") if u.strip()])
-        elif args.cmd == "remove":
-            out = {"removed": remove(s, args.cam_id)}
-        elif args.cmd == "refresh":
-            out = refresh(s)
-        else:
-            out = [{k: c.get(k) for k in ("id", "site_id", "capture", "use", "road", "mile", "distance_km")}
-                   for c in load_all(s)]
+        around = tuple(float(v) for v in args.around.split(",")) if args.around else None
+        out = discover(s, args.site, around, args.radius_km, args.limit)
+        try:
+            discover_part(s, out, around).save()
+        except OSError as exc:
+            print(f"runreport: {exc}", file=sys.stderr)
     except ValueError as exc:
         print(f"錯誤：{exc}", file=sys.stderr)
         return 2

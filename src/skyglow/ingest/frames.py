@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from .. import cameras as cammod
-from .. import crypto, db, timeutil
+from .. import crypto
 from ..geo import sun
 from ..label import image_features
 from . import inbox
@@ -50,17 +50,6 @@ def write_plan(home: Path, entries: list[dict], now: int) -> Path:
     return path
 
 
-def store(conn, cam: dict, entries: list[dict], now: int, path: Path) -> None:
-    f = image_features.frame_features(path, tuple(cam.get("sky_box") or image_features.SKY_BOX),
-                                      tuple(cam.get("ground_box") or image_features.GROUND_BOX))
-    for e in entries:
-        conn.execute(
-            """INSERT INTO frame(camera_id, window_id, ts, path, colorfulness, warm_ratio, mean_v, ok, error, features,
-            phenomenon) VALUES (?,?,?,?,?,?,?,1,NULL,?,?)""",
-            (cam["id"], e["window_id"], now, str(path), f["colorfulness"], f["warm_ratio"], f["mean_v"], db.dumps(f),
-             e.get("phenomenon")))
-
-
 def load_plan(path: Path) -> dict | None:
     if not path.exists():
         return None
@@ -97,36 +86,9 @@ def next_due(entries: list[dict], cams: dict, now: int, last: dict) -> int | Non
     return t
 
 
-class DbSink:
-    """Self-hosted runner: keep the image file and write frame rows directly."""
-
-    def __init__(self, settings, conn):
-        self.settings, self.conn = settings, conn
-
-    def last(self) -> dict:
-        return {r[0]: r[1] for r in self.conn.execute("SELECT camera_id, MAX(ts) FROM frame GROUP BY camera_id")}
-
-    def saved(self, cam: dict, entries: list[dict], now: int, data: bytes) -> None:
-        local = timeutil.to_local(now)
-        out = self.settings.home / "frames" / cam["id"] / local.strftime("%Y%m%d") / f"{local.strftime('%H%M%S')}.jpg"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(data)
-        store(self.conn, cam, entries, now, out)
-        self.conn.commit()
-
-    def failed(self, cam: dict, entries: list[dict], now: int, exc: Exception) -> None:
-        for e in entries:
-            self.conn.execute("INSERT INTO frame(camera_id, window_id, ts, path, ok, error, phenomenon) VALUES (?,?,?,'',0,?,?)",
-                              (cam["id"], e["window_id"], now, str(exc)[:300], e.get("phenomenon")))
-        self.conn.commit()
-
-    def flush(self) -> None:
-        pass
-
-
 class BundleSink:
-    """GitHub-hosted runner: no database and no image files. Each grab becomes one bundle line with the image
-    features and, only when a viewing key is configured, an encrypted thumbnail."""
+    """The capture job has no database and keeps no image files: each grab becomes one bundle line with the image
+    features and, only when a viewing key is configured, an encrypted thumbnail; the hourly run ingests the bundles."""
 
     def __init__(self, folder: Path, key: bytes | None = None, uploader=None):
         self.folder, self.key, self.uploader = Path(folder), key, uploader
@@ -190,10 +152,6 @@ def run_once(settings, plan: dict | None, now: int, sink, opener=None) -> int:
         except Exception as exc:
             sink.failed(cam, entries, now, exc)
     return n
-
-
-def capture_due(settings, conn, now: int, opener=None) -> int:
-    return run_once(settings, load_plan(settings.home / "capture_plan.json"), now, DbSink(settings, conn), opener)
 
 
 def capture_loop(settings, plan: dict, until: int, sink, opener=None, clock=time.time, sleep=time.sleep,

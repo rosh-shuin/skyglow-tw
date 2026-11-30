@@ -37,13 +37,6 @@ HORIZON_MAX_KM = 80.0
 VERSION = 1
 
 
-def tile_xy(lat: float, lon: float, z: int) -> tuple[float, float]:
-    n = 2 ** z
-    x = (lon + 180.0) / 360.0 * n
-    y = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
-    return x, y
-
-
 def decode_terrarium(blob: bytes) -> np.ndarray:
     from PIL import Image
     a = np.asarray(Image.open(io.BytesIO(blob)).convert("RGB"), dtype=np.float32)

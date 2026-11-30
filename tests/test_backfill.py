@@ -1,5 +1,6 @@
-"""The backfill workflow's bookkeeping: what is already in the database is skipped per day and per spot, the report
-says which days were added and what they cost. The Single Runs archive is not recorded, so the day replay itself is
+"""The replay's bookkeeping (backfill.run, called by the nightly learning and, through it, the backfill workflow):
+what is already in the database is skipped per day and per spot, the report says which days were added and what they
+cost. The Single Runs archive is not recorded, so the day replay itself is
 replaced here by a stand-in that writes one forecast per missing spot and books 436 weighted calls (the measured cost
 of one day on 2026-11-29); the statistics test uses constructed errors."""
 from __future__ import annotations
@@ -10,7 +11,7 @@ from datetime import date
 import pytest
 
 from recorded import RecordedTransport
-from skyglow import backfill, backfill_job, db, pipeline, timeutil
+from skyglow import backfill, db, pipeline, runreport, timeutil
 from skyglow.ingest import openmeteo as om
 from skyglow.models import physics
 
@@ -55,6 +56,9 @@ def test_backfill_skips_what_is_there_and_reports_cost(settings, conn, monkeypat
     assert [p["date"] for p in first["pending"]] == [f"2026-11-{d}" for d in range(24, 17, -1)]
     assert all(p["missing"] == 3 and p["weight"] > 0 for p in first["pending"])
 
+    kept = db.loads(db.get_meta(conn, backfill.STATUS_KEY))     # for the run report and the 判讀與資料 page
+    assert kept["at"] == ctx.now and [d["date"] for d in kept["added"]] == ["2026-11-27", "2026-11-26", "2026-11-25"]
+
     second = backfill.run(ctx, days_back=10, max_days=2)    # newest missing days next, nothing fetched twice
     assert [d["date"] for d in second["added"]] == ["2026-11-24", "2026-11-23"] and second["already"] == 3
     assert [d for d, _ in calls].count(date(2026, 11, 27)) == 1
@@ -78,40 +82,33 @@ def test_backfill_stops_at_the_budget_and_says_how_much_is_left(settings, conn, 
               "ok", None)
     ctx = pipeline.Context(settings, conn, now, RecordedTransport())
     out = backfill.run(ctx, days_back=30, max_days=0)
-    q = backfill.quota(conn, settings, timeutil.now_ts())
     assert out["stopped"] and "需要 436" in out["stopped"]
     assert len(out["added"]) == 7                          # 7 x 436 = 3,052 fits the hour (4,000 - 600 - 0)
-    assert q["replay_24h"] == pytest.approx(7 * 436) and q["live_24h"] == 3000.0
-    assert q["left_24h_cap"] == pytest.approx(8000 - 3000 - 7 * 436) and q["free_tier"]["per_day"] == 10000
+    assert out["weight"] == pytest.approx(7 * 436)
+    q = runreport.openmeteo_status(conn, settings, timeutil.now_ts())
+    assert q["by_kind_24h"]["replay"] == pytest.approx(7 * 436) and q["by_kind_24h"]["live"] == 3000.0
+    assert q["left_24h_cap"] == pytest.approx(8000 - 3000 - 7 * 436) and q["free"]["per_day"] == 10000
+    assert q["replay_need"] == pytest.approx(sum(p["weight"] for p in out["pending"]))
 
 
-def test_job_report_lists_days_quota_and_learning(settings, conn, monkeypatch):
-    from skyglow import runreport
-
+def test_nightly_replays_first_then_reports_days_and_quota(settings, conn, monkeypatch):
+    """The nightly (and the backfill workflow, which runs it on demand) replays before it labels and learns; its
+    run report lists each day added, what is still missing and when the next day fits, and the quota sections."""
     monkeypatch.setattr(backfill, "backfill_day", _stand_in([]))
     ctx = pipeline.Context(settings, conn, timeutil.parse_iso(NOW), RecordedTransport())
     start = timeutil.now_ts()
-    rep = backfill_job.job(ctx, days_back=5, max_days=2, learn=True)
-    assert [d["date"] for d in rep["replay"]["added"]] == ["2026-11-27", "2026-11-26"]
-    ol = rep["outlook"]
-    assert ol["days_missing"] == 3 and ol["partial"] == 0 and ol["next_day"]["date"] == "2026-11-25"
-    assert ol["weight_needed"] == pytest.approx(sum(p["weight"] for p in rep["replay"]["pending"]))
-    assert ol["next_at"] is not None                                  # nothing else used the budget in this test
-    assert set(rep["calibration"]) == {"FIRE", "SEA", "GLAZE"} and "weights_after" in rep
-    md = backfill_job.markdown(rep)
-    assert "| 2026-11-27 |" in md and "還缺 3 天（其中 0 天只缺部分地點）" in md and "下一天 2026-11-25（3 個地點" in md
-    assert "None" not in md
-    saved = db.loads((settings.home / backfill_job.REPORT_FILE).read_text(encoding="utf-8"))
-    assert saved["last"]["started"] == rep["started"] and len(saved["runs"]) == 1
-    # the run report: the backfill's goals and results, the runner's spending, and the quota sections
+    pipeline.nightly(ctx, days_back=5, max_days=2)
+    assert ctx.steps["replay"]["ok"] and list(ctx.steps).index("replay") < list(ctx.steps).index("label")
+    rp = ctx.facts["replay"]
+    assert [d["date"] for d in rp["added"]] == ["2026-11-27", "2026-11-26"] and len(rp["pending"]) == 3
     folder = settings.home / "rep"
-    backfill_job.part(rep).save(folder)
-    runreport.runner_part("backfill", ctx, start).save(folder)
+    runreport.runner_part("nightly", ctx, start).save(folder)
     run = runreport.finish("backfill", {"回溯與學習": "success"}, folder=folder, upload=False, settings=settings)
     text = runreport.markdown(run)
-    assert run["status"] == "ok" and "- 補 2026-11-27：3 個地點" in text and "還缺的 3 天" in text
-    assert "Open-Meteo：本輪 872 次加權呼叫（即時預報 0、回溯 872、其他 0）" in text
-    assert "免費版 10,000 內剩" in text and "### 回溯進度" in text
+    assert run["status"] in ("ok", "partial") and "補齊過去 5 天缺的回推預報" in text
+    assert "- 補 2026-11-27：3 個地點、3 個事件窗、3 筆預報、436.0 次加權呼叫" in text
+    assert "還缺的 3 天" in text and "下一天 2026-11-25 最早" in text
+    assert "Open-Meteo：本輪 872 次加權呼叫（即時預報 0、回溯 872、其他 0）" in text and "免費版 10,000 內剩" in text
 
 
 def test_weights_move_only_by_what_the_data_support():
@@ -139,9 +136,7 @@ def test_next_room_follows_the_replay_fetches_as_they_age_out(settings, conn):
     for hours_ago, w in ((23.5, 2000.0), (20.0, 1500.0), (1.0, 600.0)):      # 4,100 replayed in the last 24 hours
         om.record(conn, settings.home, "hc_site_f", "u", [], [], 0, [om.Point(1, 1)], None, int(now - hours_ago * 3600),
                   w, "ok", None)
-    q = backfill.quota(conn, settings, now)
-    assert q["replay_per_day"] == 4500.0 and q["replay_room_now"] == pytest.approx(400.0)
-    assert backfill.next_room(conn, settings, now, 300.0) == now
+    assert backfill.next_room(conn, settings, now, 300.0) == now               # 8,000 - 3,500 - 4,100 = 400 left
     assert backfill.next_room(conn, settings, now, 436.0) == int(now - 23.5 * 3600) + 86400    # in 30 minutes
     assert backfill.next_room(conn, settings, now, 3000.0) == int(now - 20 * 3600) + 86400     # in 4 hours
     assert backfill.next_room(conn, settings, now, 6000.0) is None                             # more than a day holds
@@ -151,18 +146,18 @@ def test_next_room_follows_the_replay_fetches_as_they_age_out(settings, conn):
     assert backfill.next_room(conn, settings, now, 436.0) == int(now - 600) + 3600              # in 50 minutes
 
 
-def test_report_says_when_the_budget_stopped_it_in_chinese():
-    rep = {"started": "2026-11-29T11:00+08:00", "days_back": 90,
-           "replay": {"range": ["2026-08-31", "2026-11-28"], "spots": 47, "already": 0, "partial": 0, "added": [],
-                      "stopped": "daily weighted-call budget reached (the rest is kept for live forecasts)",
-                      "pending": [{"date": "2026-11-28", "missing": 47, "weight": 433.8}], "weight": 0.0},
-           "quota_before": {}, "quota_after": {"replay_per_day": 4179.9},
-           "outlook": {"days_missing": 1, "partial": 0, "weight_needed": 433.8, "days_to_finish": 0.1,
-                       "next_day": {"date": "2026-11-28", "missing": 47, "weight": 433.8},
-                       "next_at": "2026-11-29T11:44+08:00"}}
-    md = backfill_job.markdown(rep)
-    assert "停下原因：24 小時的加權呼叫額度用完（其餘留給即時預報）" in md
-    assert "- 下一天 2026-11-28（47 個地點，需 433.8）：最早 11:44（2026-11-29）可以補" in md
+def test_report_lines_name_the_stop_and_the_next_day():
+    out = {"range": ["2026-08-31", "2026-11-28"], "spots": 47, "already": 9, "partial": 0, "added": [],
+           "stopped": "補 2026-11-20 需要 437 次加權呼叫，回溯現在只剩 0（其餘留給即時預報）",
+           "pending": [{"date": "2026-11-20", "missing": 47, "weight": 437.0}, {"date": "2026-11-19", "missing": 47,
+                                                                             "weight": 440.0}],
+           "next_at": "2026-11-30T13:32+08:00"}
+    lines = backfill.report_lines(out)
+    assert lines[0] == ("ok", "辨識資料庫已有的資料", "範圍 2026-08-31～2026-11-28，47 個地點；整天都有的 9 天跳過，只缺部分地點的 0 天只補缺的地點")
+    assert lines[-1] == ("skipped", "還缺的 2 天", "補 2026-11-20 需要 437 次加權呼叫，回溯現在只剩 0（其餘留給即時預報）；"
+                         "共需 877 次加權呼叫；下一天 2026-11-20 最早 11-30 13:32 可以補")
+    assert backfill.report_lines({**out, "pending": []})[-1] == ("ok", "回溯", "範圍內的日子都已補齊")
+    assert backfill.report_lines(None) == [("skipped", "回溯", "這一輪沒有執行")]
 
 
 def test_weights_stay_when_the_windows_come_from_too_few_days(settings, conn):

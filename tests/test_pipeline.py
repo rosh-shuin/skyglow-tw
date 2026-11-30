@@ -66,16 +66,13 @@ def test_hourly_end_to_end(settings, conn, monkeypatch):
         == weights
 
 
-def test_runner_logs_and_heartbeat(settings):
+def test_runner_logs_the_run(settings):
     assert runner.run("hourly", pipeline.hourly) == 0
     c = db.connect(settings.db_path)
     row = c.execute("SELECT status, steps FROM run_log").fetchone()
-    assert row["status"] == "ok" and "score" in json.loads(row["steps"])
-    hb = json.loads((settings.home / "heartbeat.json").read_text(encoding="utf-8"))
-    assert hb["status"] == "ok"
+    assert row["status"] == "ok" and "score" in json.loads(row["steps"]) and "replay" not in json.loads(row["steps"])
     m = json.loads((settings.home / "export" / "metrics.json").read_text(encoding="utf-8"))
     assert m["health"]["expected_hours_7d"] == 1
-    assert m["budget"]["weighted_calls_24h"] > 0 and "path" in m["budget"]["by_kind_24h"]
     assert m["sites_total"] == 96 and m["sites_active"] == len(NORTH_TIP)
     c.close()
 

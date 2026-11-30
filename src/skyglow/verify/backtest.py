@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import math
 import random
 
@@ -484,42 +483,6 @@ def drift(conn, settings, now: int) -> dict:
     db.set_meta(conn, "drift", db.dumps(out))
     conn.commit()
     return out
-
-
-def review_queue(conn, settings, now: int) -> list[dict]:
-    size = int(settings.scoring["learning"]["review_size"])
-    delay = int(settings.scoring["labels"]["delay_min"] * 60)
-    wins = conn.execute(
-        """SELECT w.*, s.name FROM event_window w JOIN site s ON s.site_id=w.site_id
-        WHERE w.end_ts BETWEEN ? AND ?""", (now - 7 * 86400, now - delay)).fetchall()
-    items = []
-    for w in wins:
-        labs = {r["source"]: r for r in conn.execute("SELECT * FROM label WHERE window_id=?", (w["window_id"],))}
-        if "report" in labs:
-            continue
-        pred = conn.execute("SELECT * FROM prediction WHERE window_id=? AND issue_time<=? ORDER BY issue_time DESC LIMIT 1",
-                            (w["window_id"], w["start_ts"])).fetchone()
-        if pred is None:
-            continue
-        p = pred["p"] if pred["p"] is not None else pred["p_index"]
-        if "webcam" in labs:
-            gap = abs(p - labs["webcam"]["occurred"])
-            prio = 1.0 + gap if gap > 0.6 else gap
-            reason = "影像判讀與預測差距大" if gap > 0.6 else "請確認影像判讀"
-        else:
-            prio = 1.0 - abs(p - 0.5) * 2.0
-            reason = "預測最不確定" if pred["p"] is not None else "指數落在中段，最拿不準"
-        items.append({"window_id": w["window_id"], "site_id": w["site_id"], "site": w["name"],
-                      "phenomenon": w["phenomenon"], "target_key": w["target_key"],
-                      "start": timeutil.iso_local(w["start_ts"]), "p": round(p, 3),
-                      "webcam_grade": labs["webcam"]["grade"] if "webcam" in labs else None,
-                      "reason": reason, "priority": round(prio, 3)})
-    items.sort(key=lambda d: -d["priority"])
-    items = items[:size]
-    (settings.home / "review_queue.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-    db.set_meta(conn, "review_queue", db.dumps(items))
-    conn.commit()
-    return items
 
 
 def health(conn, now: int) -> dict:

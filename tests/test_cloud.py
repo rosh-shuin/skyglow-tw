@@ -394,9 +394,9 @@ def test_hourly_workflow_runs_every_hour_without_help():
     assert left == ["backfill.yml", "capture.yml", "discover.yml", "hourly.yml", "intake.yml", "test.yml"]
     bf = yaml.safe_load((root / ".github" / "workflows" / "backfill.yml").read_text(encoding="utf-8"))
     bon = bf[True] if True in bf else bf["on"]
-    assert set(bon["workflow_dispatch"]["inputs"]) == {"days_back", "max_days", "learn"}
+    assert set(bon["workflow_dispatch"]["inputs"]) == {"days_back", "max_days"} and "schedule" not in bon
     assert bf["jobs"]["backfill"]["concurrency"]["group"] == "skyglow-state"   # never writes the state beside hourly
-    assert "skyglow.backfill_job" in json.dumps(bf)
+    assert "skyglow.run_nightly --days-back" in json.dumps(bf)                 # the nightly learning, started now
     # every workflow ends with a run report, also when a step failed; hourly has a job of its own for it
     rep = wf["jobs"]["report"]
     assert rep["if"] == "always()" and set(rep["needs"]) == {"guard", "forecast", "deploy"}

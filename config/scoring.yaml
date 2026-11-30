@@ -117,7 +117,6 @@ observations:
 
 labels:
   report_quality: 1.0
-  webcam_quality: 0.7
   delay_min: 30
   min_frames: 5
   fire_grade_thresholds: [0.03, 0.10, 0.25]
@@ -147,7 +146,6 @@ learning:
   delta_days: 90
   delta_bounds: [0.0, 3.0]
   psi_threshold: 0.25
-  review_size: 10
   frames_retention_days: 365
   frames_full_days: 30          # 超過 30 天、未經人工確認的事件窗，每支鏡頭只留 3 張關鍵影像
   thumb_days: 14                # 加密縮圖保留天數（只有設定 SKYGLOW_VIEW_KEY 才會產生）

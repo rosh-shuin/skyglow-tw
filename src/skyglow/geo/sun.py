@@ -10,7 +10,6 @@ from astral.sun import azimuth, elevation, sunrise, sunset
 from ..mathutil import R_EARTH_KM
 from ..timeutil import TPE, to_utc
 
-STD_DEPRESSION_DEG = 0.833
 SYNODIC_DAYS = 29.530588
 
 

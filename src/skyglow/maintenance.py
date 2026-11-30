@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
-
-from . import timeutil
 from .ingest import openmeteo as om
 
 
@@ -69,28 +65,11 @@ def prune(conn, settings, now: int) -> dict:
         keep = {rows[0]["frame_id"], rows[-1]["frame_id"], max(rows[1:-1], key=lambda r: r["mean_v"] or 0.0)["frame_id"]}
         doomed += [r for r in rows if r["frame_id"] not in keep]
     n_frames = 0
-    for row in doomed:
+    for row in doomed:   # frames hold image features only (no files): the capture job keeps no pictures
         conn.execute("DELETE FROM frame WHERE frame_id=?", (row["frame_id"],))
-        # Frames captured on a GitHub-hosted runner have no file (path ''): nothing to delete.
-        if row["path"] and not conn.execute("SELECT 1 FROM frame WHERE path=? LIMIT 1", (row["path"],)).fetchone():
-            Path(row["path"]).unlink(missing_ok=True)
         n_frames += 1
     n_thumbs = conn.execute("DELETE FROM thumb WHERE ts<?",
                             (now - int(learn.get("thumb_days", 14)) * 86400,)).rowcount
     n_obs = conn.execute("DELETE FROM obs WHERE ts<?", (now - int(learn.get("obs_days", 14)) * 86400,)).rowcount
     conn.commit()
     return {"nwp_files": n_nwp, "frames": n_frames, "thumbs": n_thumbs, "obs": n_obs, "thinned": thinned}
-
-
-def backup(conn, settings, now: int) -> Path:
-    folder = settings.dir("backup")
-    target = folder / f"skyglow-{timeutil.to_local(now):%Y%m%d}.sqlite"
-    dst = sqlite3.connect(str(target))
-    try:
-        conn.backup(dst)
-    finally:
-        dst.close()
-    keep = int(settings.scoring["learning"]["backups_keep"])
-    for old in sorted(folder.glob("skyglow-*.sqlite"))[:-keep]:
-        old.unlink(missing_ok=True)
-    return target

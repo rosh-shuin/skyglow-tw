@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -15,7 +16,6 @@ from .models import physics, registry
 from .verify import backtest
 
 LABELS = {"FIRE_SR": "日出火燒雲", "FIRE_SS": "日落火燒雲", "SEA": "日出雲海", "GLAZE": "琉璃光"}
-PAGES = {"FIRE_SR": "fire-sunrise.html", "FIRE_SS": "fire-sunset.html", "SEA": "sea.html", "GLAZE": "glaze.html"}
 ORDER = ("canvas", "path", "overhead", "clarity", "geom", "layer", "top", "flat", "view", "sea", "light", "thickness",
          "dark")
 ROLLUP_KEYS = ("n", "n_windows", "n_pos", "brier", "brier_clim", "bss", "logloss", "auc", "pr_auc", "ece",
@@ -51,11 +51,13 @@ def best_period(items: list[dict], ratio: float = 0.8, floor: float = 1.0) -> di
             "peak_hour": items[i]["hour"], "score": top, "p": items[i]["p"]}
 
 
-def site_links(site) -> list[dict]:
-    """Reference pages for the same spot (links only; nothing fetched from them)."""
+def site_links(site, streams: dict | None = None) -> list[dict]:
+    """Reference pages for the same spot (links only; nothing fetched from them): forecasts elsewhere, and the
+    official live streams of config/cameras.yaml (capture: none; YouTube may not be captured, only linked)."""
     return [{"label": "meteoblue 7 日", "url": meteoblue.page_url(site, "week")},
             {"label": "meteoblue 多模式", "url": meteoblue.page_url(site, "forecast/multimodel")},
-            {"label": "Meteograms", "url": "https://meteograms.com/"}]
+            {"label": "Meteograms", "url": "https://meteograms.com/"},
+            *[{"label": f"即時影像：{c.get('facing') or c['id']}", "url": c["stream"]} for c in (streams or {}).get(site.id, [])]]
 
 
 def site_history(conn, settings, now: int, days: int = 14) -> dict:
@@ -183,6 +185,10 @@ def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, 
     history = site_history(conn, settings, now)
     accuracy = accuracy_summary(conn)
     terrain = db.loads(db.get_meta(conn, "terrain_status", "") or "null") or {}
+    streams: dict = {}
+    for c in cammod.load_all(settings):
+        if not cammod.active(c) and c.get("stream"):
+            streams.setdefault(c.get("site_id"), []).append(c)
     out: dict = {}
     overview = {**base, "notes": list(notes or []), "sources": sources, "phenomena": {}}
     for ph in ("FIRE_SR", "FIRE_SS", "SEA", "GLAZE"):
@@ -196,7 +202,7 @@ def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, 
                 row = {"rank": e.rank, "name": e.name, "site_id": site.id, "lat": site.lat, "lon": site.lon,
                        "elev_m": site.elev_m, "type": site.type, "light_index": site.light_index,
                        "active": site.active, **spot_summary(ph, its),
-                       "history": (history.get(site.id) or {}).get(ph, []), "links": site_links(site)}
+                       "history": (history.get(site.id) or {}).get(ph, []), "links": site_links(site, streams)}
                 if ph in FIRE and its:
                     row["horizon_deg_at_sun"] = its[0].get("horizon_deg_at_sun")
                 if not site.active:
@@ -292,42 +298,7 @@ def camera_status(conn, settings, now: int) -> dict:
         FROM label WHERE source IN ('webcam','webcam_sea','webcam_glaze') AND created_at>=? GROUP BY source""",
         (now - 30 * 86400,))}
     return {"cameras": cams, "judges": db.loads(db.get_meta(conn, "judges_summary")) or {},
-            "labels_30d": auto, "list_refresh": db.loads(db.get_meta(conn, "cameras_refresh")),
-            "shortlist": camera_shortlist(settings)}
-
-
-def camera_shortlist(settings) -> dict:
-    """The hand-checked camera list (config/camera_shortlist.yaml): what each view showed when it was opened."""
-    import yaml
-
-    path = settings.root / "config" / "camera_shortlist.yaml"
-    if not path.exists():
-        return {}
-    try:
-        d = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # a broken edit must not stop the export
-        return {"error": f"{type(exc).__name__}: {exc}"[:200]}
-    approved = {c.get("cctv_id") or c.get("id") for c in cammod.load_all(settings) if cammod.active(c)}
-    snaps: dict = {}
-    cache = settings.home / cammod.LIST_CACHE
-    if cache.exists():  # the list the hourly run keeps; never downloaded here
-        try:
-            from .ingest import cctv
-
-            snaps = {r["id"]: r.get("snapshot_url") for r in cctv.parse_list(cache.read_bytes())}
-        except Exception:
-            snaps = {}
-    cams = []
-    for c in d.get("cameras") or []:
-        item = {k: c.get(k) for k in ("site_id", "kind", "id", "name", "distance_km", "bearing_deg", "sky", "facing",
-                                     "view", "verdict", "url")}
-        item["use"] = list(c.get("use") or [])
-        item["approved"] = c.get("id") in approved
-        if c.get("kind") == "thb":
-            item["snapshot_url"] = snaps.get(c.get("id"))
-            item["in_list"] = (c.get("id") in snaps) if snaps else None
-        cams.append(item)
-    return {"checked_at": d.get("checked_at"), "cameras": cams}
+            "labels_30d": auto, "list_refresh": db.loads(db.get_meta(conn, "cameras_refresh"))}
 
 
 def repo_info() -> dict:
@@ -412,18 +383,6 @@ def background_status(conn, settings) -> dict:
             "cwa_key": bool(os.environ.get(((settings.models.get("providers") or {}).get("cwa") or {}).get("api_key_env", "CWA_API_KEY")))}
 
 
-def _backfill_report(settings) -> dict | None:
-    """The last run of the backfill workflow (skyglow.backfill_job), trimmed for the page."""
-    try:
-        body = json.loads((settings.home / "backfill_report.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    last = body.get("last") or {}
-    keep = ("started", "finished", "days_back", "replay", "labels_added", "quota_before", "quota_after", "outlook",
-            "weights_before", "weights_after", "calibration", "verification", "notes")
-    return {k: last.get(k) for k in keep if k in last}
-
-
 def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
     groups: dict = {}
     for r in conn.execute("SELECT * FROM metric_rollup WHERE date=(SELECT MAX(date) FROM metric_rollup)"):
@@ -451,17 +410,9 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
     by_source: dict = {}
     for r in conn.execute("SELECT source, phenomenon, COUNT(*) AS n, SUM(occurred) AS pos FROM label GROUP BY source, phenomenon"):
         by_source.setdefault(r["source"], {})[r["phenomenon"]] = {"n": r["n"], "positive": r["pos"]}
-    runs = [{"run_id": r["run_id"], "kind": r["kind"], "status": r["status"],
+    runs = [{"kind": r["kind"], "status": r["status"],
              "started_at": timeutil.iso_local(r["started_at"]), "steps": db.loads(r["steps"])}
             for r in conn.execute("SELECT * FROM run_log ORDER BY started_at DESC LIMIT 6")]
-    used = conn.execute("SELECT COALESCE(SUM(weight),0) FROM nwp_run WHERE fetched_at>=?", (now - 86400,)).fetchone()[0]
-    by_kind: dict = {}
-    for r in conn.execute("SELECT kind, SUM(weight) AS w, COUNT(*) AS n FROM nwp_run WHERE fetched_at>=? GROUP BY kind",
-                          (now - 86400,)):
-        k = r["kind"].split(":")[0]
-        e = by_kind.setdefault(k, {"weight": 0.0, "fetches": 0})
-        e["weight"] = round(e["weight"] + float(r["w"] or 0.0), 1)
-        e["fetches"] += r["n"]
     replay = db.loads(db.get_meta(conn, "replay_status")) or {}
     if replay.get("at"):
         replay["at_local"] = timeutil.iso_local(replay["at"])
@@ -479,10 +430,7 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
         "models": models,
         "labels": {"by_source": by_source, "allowed_sources": allowed, "agreement": agreement},
         "health": {**backtest.health(conn, now), "recent_runs": runs},
-        "budget": {"weighted_calls_24h": round(float(used), 1), "by_kind_24h": by_kind,
-                   "limit_per_day": settings.models.get("budget", {}).get("per_day")},
         "replay": replay,
-        "backfill": _backfill_report(settings),
         "terrain": terrain,
         "model_lags": lags,
         "sites_total": len(settings.sites), "sites_active": len(settings.active_sites),
@@ -490,12 +438,11 @@ def build_metrics(conn, settings, now: int, notes: list[str] | None) -> dict:
         "baselines": db.loads(db.get_meta(conn, "baselines")),
         "positive_only": db.loads(db.get_meta(conn, "positive_only")),
         "predictions_by_origin": origins,
-        "data_sources": {"checked_at": pf.get("checked_at"), "usable_models": pf.get("usable_models"),
+        "data_sources": {"checked_at": pf.get("checked_at"),
                          "forecast": {k: (pf.get("forecast") or {})[k] for k in settings.model_ids
                                       if k in (pf.get("forecast") or {})},
-                         "air_quality": pf.get("air_quality"), "metadata": pf.get("metadata"),
+                         "air_quality": pf.get("air_quality"),
                          "meteoblue": pf.get("meteoblue"), "single_runs": pf.get("single_runs")},
-        "review": db.loads(db.get_meta(conn, "review_queue")) or [],
         "imagery": {**camera_status(conn, settings, now), "recent": recent_judgements(conn, settings, now),
                     "thumbs_enabled": crypto.view_key() is not None,
                     "key_salt": crypto.salt_for().decode("utf-8"), "key_iterations": crypto.ITERATIONS,
@@ -556,10 +503,30 @@ def _rmtree(path: Path) -> None:
         shutil.rmtree(path, onerror=_force_remove)
 
 
+# The four phenomenon pages are index.html with their own title, description, page key and subtitle.
+SUBPAGES = {
+    "fire-sunrise.html": ("FIRE_SR", "日出火燒雲｜天色預報", "北部、中部、南部、東部日出火燒雲攝影點的條件指數與最亮時刻。", "日出火燒雲　接下來 24 小時"),
+    "fire-sunset.html": ("FIRE_SS", "日落火燒雲｜天色預報", "北部、中部、南部、東部日落火燒雲攝影點的條件指數與最亮時刻。", "日落火燒雲　接下來 24 小時"),
+    "sea.html": ("SEA", "日出雲海｜天色預報", "北部、中部、南部、東部雲海攝影點日出前後的雲海條件指數。", "日出雲海　日出前後逐時"),
+    "glaze.html": ("GLAZE", "琉璃光｜天色預報", "北部、中部、南部、東部琉璃光攝影點夜間的雲海與城市燈光條件指數。", "琉璃光　今晚逐時"),
+}
+PAGES = {v[0]: name for name, v in SUBPAGES.items()}   # phenomenon -> page file
+
+
+def subpage(index_html: str, page: str, title: str, description: str, lede: str) -> str:
+    out = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", index_html, count=1)
+    out = re.sub(r'<meta name="description" content=".*?">', f'<meta name="description" content="{description}">', out, count=1)
+    out = out.replace('<body data-page="overview">', f'<body data-page="{page}">', 1)
+    return re.sub(r'<p class="lede">.*?</p>', f'<p class="lede">{lede}</p>', out, count=1)
+
+
 def build_site(settings) -> Path:
     out = settings.home / "site_build"
     _rmtree(out)
     shutil.copytree(settings.root / "site", out)
+    index = (out / "index.html").read_text(encoding="utf-8")
+    for name, args in SUBPAGES.items():
+        (out / name).write_text(subpage(index, *args), encoding="utf-8")
     data = out / "data"
     data.mkdir(exist_ok=True)
     for name in DATA_FILES:

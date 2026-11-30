@@ -2,30 +2,19 @@
 API, `run=` = initialisation time). Used to score the index against airport observations before enough live
 forecasts exist.
 
-It runs inside the hourly job a little at a time (`hindcast.days_per_run` days), newest day first, only for the
-sunrise/sunset spots that have an airport to check against, and only while the day's call budget leaves room for the
-live forecasts. A first full replay done in one go spent the hourly budget and left the first live forecast without
-data (bootstrap run of 2026-11-28 11:42); this layout cannot do that.
-
-`run()` is the same replay without the per-hour day limit, for the backfill workflow (skyglow.backfill_job): it
-works out, per day and per spot, what the database already holds, replays only what is missing, and reports the
-days added and the calls spent.
+`run()` is the only replay: the nightly learning calls it before it learns (and the backfill workflow runs that same
+nightly on demand). It works out, per day and per spot, what the database already holds, replays only what is
+missing, newest day first, for the sunrise/sunset spots that have an airport to check against, and stops where the
+call budget leaves the live forecasts their share. Its result is kept in meta `replay_status` for the run report and
+the 判讀與資料 page.
 """
 from __future__ import annotations
 
-import argparse
-import json
-import sys
 from datetime import date, timedelta
 
-from . import db, pipeline, preflight, redact, settings as settings_mod, timeutil, windows as winmod
+from . import db, pipeline, preflight, redact, timeutil, windows as winmod
 from .ingest import airports
 from .ingest import openmeteo as om
-from .ingest import transport as net
-from .models import registry
-
-LIVE_KINDS = ("site_p:", "site_f:", "path", "aq")
-
 
 def fetch_archived(ctx, budget: om.Budget, kind: str, url: str, points: list[om.Point], variables: list[str],
                    models: list[str], extra: dict, init: int) -> dict:
@@ -119,32 +108,9 @@ def backfill_day(ctx, budget: om.Budget, day: date, issue_hhmm: str, models: lis
             "spots": len(sites), "windows": len(wins), "weight": round(need, 1)}
 
 
-REPLAY_KINDS = ("hc_",)
 # Open-Meteo Single Runs API: "Archival runs are available from 2nd of April 2026 for most models" (docs page,
 # read 2026-11-29). Days before it cannot be replayed.
 ARCHIVE_START = date(2026, 4, 2)
-FREE_TIER = {"per_minute": 600, "per_hour": 5000, "per_day": 10000}   # Open-Meteo free API, non-commercial
-
-
-def quota(conn, settings, now: int) -> dict:
-    """Weighted Open-Meteo calls of the last hour and 24 hours, against this project's caps and the free tier, and
-    what the replay may still spend now."""
-    limits = settings.models.get("budget") or {}
-    rows = conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,)).fetchall()
-    day = sum(float(r["weight"] or 0) for r in rows)
-    hour = sum(float(r["weight"] or 0) for r in rows if r["fetched_at"] >= now - 3600)
-    replay = sum(float(r["weight"] or 0) for r in rows if str(r["kind"]).startswith(REPLAY_KINDS))
-    live = sum(float(r["weight"] or 0) for r in rows if str(r["kind"]).startswith(LIVE_KINDS))
-    reserve = max(float(limits.get("backfill_reserve_day", 3500)), 1.2 * live)
-    per_day, per_hour = float(limits.get("per_day", 8000)), float(limits.get("per_hour", 4000))
-    room_day = per_day - reserve - replay
-    room_hour = per_hour - float(limits.get("backfill_reserve_hour", 600)) - hour
-    return {"at": timeutil.iso_local(now), "used_24h": round(day, 1), "used_1h": round(hour, 1),
-            "replay_24h": round(replay, 1), "live_24h": round(live, 1), "other_24h": round(day - replay - live, 1),
-            "cap": {"per_day": per_day, "per_hour": per_hour}, "free_tier": FREE_TIER,
-            "left_24h_cap": round(per_day - day, 1), "left_24h_free": round(FREE_TIER["per_day"] - day, 1),
-            "live_reserve": round(reserve, 1), "replay_per_day": round(per_day - reserve, 1),
-            "replay_room_now": round(max(0.0, min(room_day, room_hour)), 1)}
 
 
 def pending_plan(ctx, site_ids: set[str], days_back: int, models: list[str]) -> list[dict]:
@@ -168,15 +134,15 @@ def next_room(conn, settings, now: int, need: float) -> int | None:
     day once both leave room. Assumes the live forecasts keep their present use (their reserve stays where it is now)
     and fetch nothing more in the meantime, so a live run in between can push it back a little."""
     limits = settings.models.get("budget") or {}
-    q = quota(conn, settings, now)
+    day_cap = float(limits.get("per_day", 8000)) - om.replay_reserve(limits, live_weight_24h(conn, now))
     hour_cap = float(limits.get("per_hour", 4000)) - float(limits.get("backfill_reserve_hour", 600))
-    rows = [(int(r["fetched_at"]), float(r["weight"] or 0.0), str(r["kind"]).startswith(REPLAY_KINDS)) for r in
+    rows = [(int(r["fetched_at"]), float(r["weight"] or 0.0), str(r["kind"]).startswith(om.REPLAY_KINDS)) for r in
             conn.execute("SELECT kind, weight, fetched_at FROM nwp_run WHERE fetched_at>=?", (now - 86400,))]
 
     def fits(t: int) -> bool:
         day = sum(w for f, w, hc in rows if hc and f > t - 86400)
         hour = sum(w for f, w, _ in rows if f > t - 3600)
-        return q["replay_per_day"] - day >= need and hour_cap - hour >= need
+        return day_cap - day >= need and hour_cap - hour >= need
 
     for t in sorted({now} | {f + 86400 for f, _, hc in rows if hc} | {f + 3600 for f, _, _ in rows if f > now - 3600}):
         if t >= now and fits(t):
@@ -235,13 +201,45 @@ def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
                 out["next_at"] = timeutil.iso_local(nxt) if nxt else None
         except Exception as exc:
             out.setdefault("error", redact.text(f"pending: {type(exc).__name__}: {exc}")[:300])
+        try:
+            db.set_meta(ctx.conn, STATUS_KEY, db.dumps({"at": now, **out}))
+            ctx.conn.commit()
+        except Exception:
+            pass
     return out
+
+
+STATUS_KEY = "replay_status"
+
+
+def report_lines(out: dict | None) -> list[tuple[str, str, str]]:
+    """(status, target, detail) lines of a run() result for the run report."""
+    if not out:
+        return [("skipped", "回溯", "這一輪沒有執行")]
+    lines = [("ok", "辨識資料庫已有的資料", f"範圍 {'～'.join(out.get('range') or []) or '—'}，{out.get('spots', 0)} 個地點；"
+              f"整天都有的 {out.get('already', 0)} 天跳過，只缺部分地點的 {out.get('partial', 0)} 天只補缺的地點")]
+    for d in out.get("added") or []:
+        lines.append(("ok", f"補 {d['date']}", f"{d.get('spots')} 個地點、{d.get('windows')} 個事件窗、"
+                                              f"{d.get('predictions')} 筆預報、{d.get('weight')} 次加權呼叫"))
+    for d in out.get("failed") or []:
+        lines.append(("failed", f"補 {d['date']}", str(d.get("error", ""))[:200]))
+    if out.get("error"):
+        lines.append(("failed", "回溯", out["error"]))
+    pend = out.get("pending") or []
+    if pend:
+        need = sum(float(d.get("weight") or 0) for d in pend)
+        nxt = f"下一天 {pend[0]['date']} 最早 {out['next_at'][5:16].replace('T', ' ')} 可以補" if out.get("next_at") else ""
+        lines.append(("skipped", f"還缺的 {len(pend)} 天", "；".join(x for x in (
+            out.get("stopped") or "", f"共需 {need:,.0f} 次加權呼叫", nxt) if x)))
+    elif not out.get("error"):
+        lines.append(("ok", "回溯", "範圍內的日子都已補齊"))
+    return lines
 
 
 def live_weight_24h(conn, now: int) -> float:
     return sum(float(r["weight"] or 0.0) for r in
                conn.execute("SELECT kind, weight FROM nwp_run WHERE fetched_at>=?", (now - 86400,))
-               if r["kind"].startswith(LIVE_KINDS))
+               if r["kind"].startswith(om.LIVE_KINDS))
 
 
 def budget_for_replay(ctx) -> om.Budget:
@@ -249,9 +247,8 @@ def budget_for_replay(ctx) -> om.Budget:
     forecasts need in a day (1.2 x their last 24 hours, at least `backfill_reserve_day`). In any 24-hour window the
     live fetches then keep that much, while the replay's spending can never crowd them out."""
     limits = ctx.settings.models.get("budget") or {}
-    reserve_day = max(float(limits.get("backfill_reserve_day", 3500)), 1.2 * live_weight_24h(ctx.conn, ctx.now))
     return om.Budget(ctx.conn, limits, reserve_hour=float(limits.get("backfill_reserve_hour", 600)),
-                     reserve_day=reserve_day, day_kinds=REPLAY_KINDS)
+                     reserve_day=om.replay_reserve(limits, live_weight_24h(ctx.conn, ctx.now)), day_kinds=om.REPLAY_KINDS)
 
 
 TRIED_KEY = "replay_tried"
@@ -311,64 +308,3 @@ def remember(conn, now: int, result: dict, keep_days: int) -> None:
     oldest = (timeutil.local_date(now) - timedelta(days=keep_days + 2)).isoformat()
     tried = {k: v for k, v in tried.items() if k >= oldest}
     db.set_meta(conn, TRIED_KEY, db.dumps(tried))
-
-
-def step(ctx, max_days: int | None = None) -> dict:
-    """A few replayed days inside the hourly job; never raises."""
-    s = ctx.settings
-    hc = s.models["hindcast"]
-    now = ctx.now
-    out: dict = {"days": [], "pending": 0}
-    try:
-        site_ids = replay_site_ids(ctx)
-        out["sites"] = len(site_ids)
-        if not site_ids:
-            return out
-        todo = pending_days(ctx.conn, s, now, site_ids)
-        out["pending"] = len(todo)
-        if not todo:
-            return out
-        budget = budget_for_replay(ctx)
-        models = preflight.models_in_use(ctx.conn, s)
-        for day in todo[: int(max_days or hc.get("days_per_run", 2))]:
-            try:
-                out["days"].append(backfill_day(ctx, budget, day, hc["issue_local"], models, site_ids))
-            except om.BudgetExceeded as exc:
-                out["stopped"] = redact.text(str(exc))
-                break
-            except Exception as exc:
-                ctx.conn.rollback()
-                out["days"].append({"date": day.isoformat(), "error": redact.text(str(exc))[:300]})
-            finally:
-                ctx.now = now
-            remember(ctx.conn, now, out["days"][-1], int(hc["default_days"]))
-            ctx.conn.commit()
-        out["pending"] = len(pending_days(ctx.conn, s, now, site_ids))
-    except Exception as exc:
-        out["error"] = redact.text(f"{type(exc).__name__}: {exc}")[:300]
-    finally:
-        ctx.now = now
-    db.set_meta(ctx.conn, "replay_status", db.dumps({"at": now, **out}))
-    ctx.conn.commit()
-    return out
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m skyglow.backfill", description="replay a few past days by hand")
-    ap.add_argument("--days", type=int, default=2)
-    args = ap.parse_args(argv)
-    s = settings_mod.load()
-    conn = db.connect(s.db_path)
-    now = timeutil.now_ts()
-    registry.ensure_defaults(conn, s, now)
-    db.sync_sites(conn, s.sites, now)
-    conn.commit()
-    ctx = pipeline.Context(s, conn, now, net.make_transport())
-    out = step(ctx, args.days)
-    conn.close()
-    print(json.dumps(out, ensure_ascii=False, indent=1))
-    return 1 if out.get("error") else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

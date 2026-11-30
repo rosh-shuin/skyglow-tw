@@ -196,7 +196,6 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
     times: list[int] = []
     site_vals: list[dict] = []
     grid_vals: list[dict] = []
-    inventory: list = []
 
     def indices(g, pts):
         grid = (ec.codes_get(g, "gridType"), ec.codes_get_long(g, "numberOfDataPoints"),
@@ -226,8 +225,6 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
                             ec.codes_get_long(g, "parameterNumber"))
                     tofs = ec.codes_get_long(g, "typeOfFirstFixedSurface")
                     level = ec.codes_get_long(g, "level")
-                    if path is paths[0] and len(inventory) < 400:
-                        inventory.append([*code, tofs, level, ec.codes_get(g, "shortName")])
                     name = CODES.get(code)
                     if name is None:
                         continue
@@ -303,7 +300,7 @@ def extract(paths: list[Path], sites: list[tuple[float, float]], bbox: list[floa
         for v in GRID_VARS:
             grid_out[v].append(cols[v])
     return {"times": times, "cloud_source": "model" if have_cloud else "derived from humidity (Sundqvist)",
-            "sites": site_out, "grid": {**gspec, "vars": grid_out}, "inventory": inventory, "stats": stats}
+            "sites": site_out, "grid": {**gspec, "vars": grid_out}, "stats": stats}
 
 
 def _rate(grid_vals: list[dict], t: int, times: list[int], n: int) -> list:
@@ -465,7 +462,6 @@ def staffed_pair(stations: list[dict], site, radius_km: float = 15.0, down_margi
 
 
 HISTORY_DATASET = "C-B0024-001"
-FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi"
 _TIME_KEYS = ("datetime", "datatime", "obstime", "time")
 _RH_KEYS = ("relativehumidity", "humidity", "humd", "rh")
 _T_KEYS = ("airtemperature", "temperature", "temp")

@@ -101,7 +101,6 @@ def test_extract_with_cloud_fields(tmp_path):
     assert set(paths) == {(24.15, 121.3), (25.0, 119.5)}
     assert paths[(25.0, 119.5)].at("cloud_cover_low", init + 6 * 3600) == pytest.approx(80.0)
     assert paths[(24.15, 121.3)].at("cloud_cover_low", init + 6 * 3600) == pytest.approx(10.0)
-    assert any(row[:3] == [0, 6, 3] for row in body["inventory"])
 
 
 def test_extract_derives_clouds_from_humidity(tmp_path):

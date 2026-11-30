@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ vars.SKYGLOW_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

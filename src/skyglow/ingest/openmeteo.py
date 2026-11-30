@@ -11,6 +11,18 @@ from .. import redact, timeutil
 from ..mathutil import interp_at
 
 
+# Kinds of nwp_run rows: the live forecasts' fetches and the history replay's.
+LIVE_KINDS = ("site_p:", "site_f:", "path", "aq")
+REPLAY_KINDS = ("hc_",)
+# Open-Meteo free API (non-commercial): 600 calls a minute, 5,000 an hour, 10,000 a day (open-meteo.com terms)
+FREE_TIER = {"per_minute": 600, "per_hour": 5000, "per_day": 10000}
+
+
+def replay_reserve(limits: dict, live_24h: float) -> float:
+    """What the replay leaves the live forecasts in a day: 1.2 x their last 24 hours, at least backfill_reserve_day."""
+    return max(float(limits.get("backfill_reserve_day", 3500)), 1.2 * float(live_24h))
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -231,10 +243,6 @@ def model_metadata(transport, template: str | None, meta_ids: dict) -> dict[str,
                 out[model] = {"meta_id": meta_id, "init": init,
                               "available": data.get("last_run_availability_time")}
     return out
-
-
-def latest_init_times(transport, template: str | None, meta_ids: dict) -> dict[str, int]:
-    return {k: v["init"] for k, v in model_metadata(transport, template, meta_ids).items()}
 
 
 def record(conn, home: Path, kind: str, url: str, models: list[str], variables: list[str], days: int,

@@ -1,7 +1,7 @@
 """Per-frame image statistics used by the camera judges.
 
 Every region is resized to a fixed grid first, so the numbers do not depend on camera resolution.
-The sky-region colourfulness and warm ratio use the same definitions as ``fire_color.frame_stats``.
+Colourfulness is Hasler and Suesstrunk's metric; a pixel is warm when saturated and red to orange or magenta.
 """
 from __future__ import annotations
 

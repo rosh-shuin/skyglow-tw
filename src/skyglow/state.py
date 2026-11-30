@@ -31,7 +31,7 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 STATE_TAG = "skyglow-state"
 INBOX_TAG = "skyglow-inbox"
-EXTRA_FILES = ("cctv_list.xml", "capture_plan.json", "site_attrs.json", "backfill_report.json")
+EXTRA_FILES = ("cctv_list.xml", "capture_plan.json", "site_attrs.json")
 
 
 class GitHub:
