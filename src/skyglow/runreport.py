@@ -761,14 +761,16 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.cmd == "start":
-            start()
+            print(json.dumps({"start": start()}))
         elif args.cmd == "steps":
             p = Part(args.name)
             p.steps = parse_steps(args.steps or os.environ.get("STEPS"))
             s = settings_mod.load()
             if args.snapshot:
                 p.quota = snapshot(s)
-            p.github_used = gh_used(job_start(report_dir()).get("github"), github_rate())
+            before, after = job_start(report_dir()).get("github"), github_rate()
+            p.github_used = gh_used(before, after)
+            print(json.dumps({"github_before": before, "github_after": after, "github_used": p.github_used}))
             p.save()
         elif args.cmd == "finish":
             extra = hourly_parts() if args.workflow == "hourly" and "GUARD_SKIP" in os.environ else []
