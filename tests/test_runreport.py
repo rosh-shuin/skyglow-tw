@@ -197,3 +197,21 @@ def test_discovery_report_per_spot(settings):
     got = {r["status"]: r for r in p.results}
     assert got["ok"]["detail"] == "3 支候選，2 支抓得到畫面，1 支看得到天空" and "HTTP 500" in got["failed"]["detail"]
     assert got["skipped"]["detail"] == "附近沒有公路局鏡頭" and p.used == {"thb": 5.0}
+
+
+def test_parts_keep_the_run_order_and_api_counts_stay_per_token(tmp_path):
+    folder = tmp_path / "rep"
+    fc = runreport.Part("hourly").goal("更新預報")
+    fc.github_used = 12
+    fc.save(folder)
+    for p in runreport.hourly_parts({"GUARD_SKIP": "false", "GUARD_REASON": "這個小時（08 時）還沒有預報",
+                                     "GUARD_RESULT": "success", "DEPLOY_RESULT": "success", "PAGE_URL": "https://x/"}):
+        p.save(folder)                                           # written last, shown first and last
+    parts = runreport.load_parts(folder)
+    assert [p["name"] for p in parts] == ["guard", "hourly", "deploy"]
+    rep = runreport.compose("hourly", parts, github={"limit": 5000, "remaining": 4990, "used": 10, "reset": 9},
+                            github_used=3, env={})
+    assert rep["goals"][0].startswith("判斷這個小時") and rep["goals"][-1].startswith("把新的預報發布")
+    assert rep["github_used"] == 15                              # the report job's 3 + the forecast job's 12
+    assert runreport.gh_used({"reset": 1, "used": 5}, {"reset": 1, "used": 9}) == 4
+    assert runreport.gh_used({"reset": 1, "used": 5}, {"reset": 2, "used": 9}) is None   # another window or token

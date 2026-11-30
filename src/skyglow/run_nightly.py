@@ -37,10 +37,17 @@ def main(argv: list[str] | None = None) -> int:
         conn = db.connect(s.db_path)
         try:
             go = due(conn, timeutil.now_ts())
+            last = conn.execute("SELECT MAX(started_at) FROM run_log WHERE kind='nightly' AND status IN ('ok','partial')"
+                                ).fetchone()[0]
         finally:
             conn.close()
         if not go:
             print("nightly: not due")
+            from . import runreport
+
+            if runreport.report_dir(create=False) is not None:
+                when = f"上次 {timeutil.to_local(last):%m-%d %H:%M} 跑過；" if last else ""
+                runreport.Part("nightly").skipped("每晚學習", when + "每天 03:00–06:00 之間跑一次（超過 30 小時沒跑則隨時補跑）").save()
             return 0
     if args.backfill_days > 0:
         try:

@@ -49,7 +49,7 @@ STEP_ZH = {
     "label": "人工回報與鏡頭標註", "obs_labels": "觀測標註", "replay": "回溯", "evaluate": "驗證", "export": "輸出網頁資料",
     "cameras": "鏡頭清單", "judges": "影像判讀", "review_sheet": "抽查表", "physics": "物理參數", "metrics": "指標",
     "baselines": "基準比較", "positive_only": "正例排名", "drift": "分數偏移", "review": "抽查", "prune": "清理",
-    "backup": "備份", "labels": "機場報文標註", "learn_weights": "模式權重", "verify": "驗證",
+    "backup": "備份", "labels": "機場報文標註", "learn_weights": "模式權重", "verify": "驗證", "terrain": "地形資料",
 }
 MODEL_ZH = {"ecmwf_ifs025": "ECMWF IFS", "ncep_gfs_seamless": "NOAA GFS", "dwd_icon_seamless": "DWD ICON"}
 LIVE_KINDS = ("site_p:", "site_f:", "path", "aq")
@@ -105,6 +105,8 @@ class Part:
         self.details = ""
         self.steps: dict[str, str] = {}
         self.skipped_run = False
+        self.order = 50              # parts are shown by order, then by time (the guard first, the deployment last)
+        self.github_used: int | None = None
 
     def goal(self, text: str) -> Part:
         if text and text not in self.goals:
@@ -137,7 +139,8 @@ class Part:
     def to_dict(self) -> dict:
         return {"name": self.name, "title": self.title, "at": time.time(), "goals": self.goals, "results": self.results,
                 "events": self.events, "used": self.used, "quota": self.quota, "details": self.details,
-                "steps": self.steps, "skipped_run": self.skipped_run}
+                "steps": self.steps, "skipped_run": self.skipped_run, "order": self.order,
+                "github_used": self.github_used}
 
     def save(self, folder: Path | None = None) -> Path | None:
         folder = folder or report_dir()
@@ -327,12 +330,31 @@ def snapshot(settings, now: int | None = None, upload: bool = True) -> dict | No
 
 # ---------------------------------------------------------------- composing
 
+def _start_file(folder: Path) -> Path:
+    # one per job: each job has its own GITHUB_TOKEN, whose rate-limit window is its own
+    return folder / f"start-{os.environ.get('GITHUB_JOB') or 'job'}.json"
+
+
 def start(folder: Path | None = None) -> dict:
     folder = folder or report_dir()
     body = {"t": time.time(), "github": github_rate()}
     if folder is not None:
-        (folder / "start.json").write_text(json.dumps(body), encoding="utf-8")
+        _start_file(folder).write_text(json.dumps(body), encoding="utf-8")
     return body
+
+
+def job_start(folder: Path | None) -> dict:
+    try:
+        return json.loads(_start_file(folder).read_text(encoding="utf-8")) if folder else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def gh_used(before: dict | None, after: dict | None) -> int | None:
+    """Requests between two rate_limit readings of the same token, None when they are not comparable."""
+    if not before or not after or before.get("reset") != after.get("reset"):
+        return None
+    return max(0, int(after["used"]) - int(before["used"]))
 
 
 def load_parts(folder: Path) -> list[dict]:
@@ -342,12 +364,13 @@ def load_parts(folder: Path) -> list[dict]:
             out.append(json.loads(p.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
-    return sorted(out, key=lambda d: d.get("at") or 0)
+    return sorted(out, key=lambda d: (d.get("order", 50), d.get("at") or 0))
 
 
 def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = None, *, title: str | None = None,
             started: float | None = None, finished: float | None = None, openmeteo: dict | None = None,
-            github: dict | None = None, github_start: dict | None = None, env=os.environ) -> dict:
+            github: dict | None = None, github_start: dict | None = None, github_used: int | None = None,
+            env=os.environ) -> dict:
     steps = {k: v for k, v in (steps or {}).items()}
     for p in parts:
         for k, v in (p.get("steps") or {}).items():
@@ -379,9 +402,10 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
     else:
         status = "ok"
     repo, run_id = env.get("GITHUB_REPOSITORY"), env.get("GITHUB_RUN_ID")
-    gh_used = None
-    if github and github_start and github.get("reset") == github_start.get("reset"):
-        gh_used = max(0, github["used"] - github_start["used"])
+    used_gh = github_used if github_used is not None else gh_used(github_start, github)
+    for p in parts:                                  # other jobs of the run measured their own token
+        if p.get("github_used") is not None:
+            used_gh = (used_gh or 0) + int(p["github_used"])
     return {
         "workflow": workflow, "title": title or WORKFLOW_ZH.get(workflow, workflow), "status": status,
         "run_id": int(run_id) if run_id and run_id.isdigit() else None,
@@ -390,7 +414,7 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
         "started": _iso(started) if started else None, "finished": _iso(finished),
         "seconds": round(finished - started) if started is not None else None,
         "goals": goals, "results": results, "counts": n, "events": events[:30], "steps": steps,
-        "used": used, "openmeteo": openmeteo, "github": github, "github_used": gh_used,
+        "used": used, "openmeteo": openmeteo, "github": github, "github_used": used_gh,
         "github_start_reset": (github_start or {}).get("reset"),
         "billing": "public" if env.get("GITHUB_ACTIONS") == "true" else None,
         "details": "\n\n".join(details)[:12000],
@@ -444,7 +468,8 @@ def markdown(rep: dict) -> str:
         out.append(f"- 公路局即時影像：{int(used['thb'])} 張（不計額度）")
     gh = rep.get("github")
     if gh and rep.get("github_used") is not None:
-        out.append(f"- GitHub API：本輪約 {rep['github_used']} 次（rate_limit 開始與結束的差，同時執行的其他工作也算在內）")
+        out.append(f"- GitHub API：本輪約 {rep['github_used']} 次（各工作自己的 GITHUB_TOKEN 在開始與結束時 rate_limit 的差，"
+                   "不含報告最後上傳的幾次）")
     elif gh and rep.get("github_start_reset") not in (None, gh.get("reset")):
         out.append("- GitHub API：本輪用量無法分開計算（中途跨過每小時的重置時間）")
     if rep.get("seconds") is not None:
@@ -492,11 +517,9 @@ def finish(workflow: str, steps: dict[str, str] | None = None, *, title: str | N
     folder = folder or report_dir()
     for p in extra_parts or []:
         p.save(folder)
+    rate0 = github_rate() if upload else None
     parts = load_parts(folder) if folder else []
-    try:
-        start_info = json.loads((folder / "start.json").read_text(encoding="utf-8")) if folder else {}
-    except (OSError, ValueError):
-        start_info = {}
+    start_info = job_start(folder)
     s = settings or settings_mod.load()
     now = timeutil.now_ts()
     om = None
@@ -523,8 +546,11 @@ def finish(workflow: str, steps: dict[str, str] | None = None, *, title: str | N
             om["used_run"] = used_run
             om["used_run_total"] = round(sum(used_run.values()), 1)
     started = (run_started() if upload else None) or start_info.get("t")   # the whole run, by GitHub's own record
+    rate1 = github_rate() if upload else None
+    # this job's own requests: since its start step if it had one (single-job workflows), else since this step began
+    mine = gh_used(start_info.get("github") or rate0, rate1)
     rep = compose(workflow, parts, steps, title=title, started=started, finished=time.time(), openmeteo=om,
-                  github=github_rate() if upload else None, github_start=start_info.get("github"))
+                  github=rate1, github_used=mine)
     md = markdown(rep)
     print(md)
     target = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -663,6 +689,7 @@ def hourly_parts(env=os.environ) -> list[Part]:
     """The hourly workflow's own jobs: the guard's decision and the Pages deployment."""
     parts = []
     g = Part("guard")
+    g.order = 0
     g.goal("判斷這個小時要不要跑預報（同一個小時已有成功或執行中的預報就略過）")
     reason = env.get("GUARD_REASON") or ""
     if env.get("GUARD_SKIP") == "true":
@@ -674,6 +701,7 @@ def hourly_parts(env=os.environ) -> list[Part]:
         g.ok("判斷是否要跑", reason or "要跑")
     parts.append(g)
     d = Part("deploy")
+    d.order = 100
     deploy = env.get("DEPLOY_RESULT") or ""
     if env.get("GUARD_SKIP") != "true":
         d.goal("把新的預報發布到網頁（GitHub Pages）")
@@ -740,6 +768,7 @@ def main(argv: list[str] | None = None) -> int:
             s = settings_mod.load()
             if args.snapshot:
                 p.quota = snapshot(s)
+            p.github_used = gh_used(job_start(report_dir()).get("github"), github_rate())
             p.save()
         elif args.cmd == "finish":
             extra = hourly_parts() if args.workflow == "hourly" and "GUARD_SKIP" in os.environ else []

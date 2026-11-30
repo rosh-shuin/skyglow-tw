@@ -33,6 +33,11 @@ jobs:
       - name: Install
         id: install
         run: python -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+      - name: Report start
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m skyglow.runreport start
       - name: Test
         id: test
         run: python -m pytest -q --junitxml="$RUNNER_TEMP/junit.xml"
