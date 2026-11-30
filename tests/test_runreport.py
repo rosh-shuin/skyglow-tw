@@ -72,11 +72,10 @@ def test_compose_decides_the_outcome_and_writes_four_sections():
                  "next_24h": {"live": 4279.0, "replay": 2865.3, "other": 20.0, "total": 7164.3, "left_cap": 835.7,
                               "left_free": 2835.7}, "used_run": {"live": 210.5, "replay": 0.0, "other": 7.8},
                  "used_run_total": 218.3}
-    gh0 = {"limit": 1000, "remaining": 990, "used": 10, "reset": 1795950000}
     gh1 = {"limit": 1000, "remaining": 976, "used": 24, "reset": 1795950000}
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "42", "GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTIONS": "true"}
     rep = runreport.compose("hourly", [a], {"預報工作": "success"}, started=0, finished=75, openmeteo=om_status,
-                            github=gh1, github_start=gh0, env=env)
+                            github=gh1, github_used=14, env=env)
     md = runreport.markdown(rep)
     for head in ("### 本輪目標", "### 成功與失敗（成功 1、失敗 1、略過 0）", "### 消耗的額度", "### 預計剩下的額度"):
         assert head in md
@@ -84,7 +83,7 @@ def test_compose_decides_the_outcome_and_writes_four_sections():
     assert "Open-Meteo：本輪 218.3 次加權呼叫（即時預報 210.5、回溯 0、其他 7.8）" in md
     assert "本專案上限 8,000 內剩 1,078.1，免費版 10,000 內剩 3,078.1" in md
     assert "未來 24 小時預計用掉約 7,164.3" in md and "免費版內預計剩約 2,835.7" in md
-    assert "GitHub API：本輪約 14 次" in md and "這一小時剩 976 / 1,000" in md and "不計費" in md
+    assert "GitHub API：本輪程式發出 14 次請求" in md and "這一小時剩 976 / 1,000" in md and "不計費" in md
 
 
 def test_hourly_run_skipped_by_the_guard_still_reports(bare_settings, tmp_path):
@@ -213,5 +212,24 @@ def test_parts_keep_the_run_order_and_api_counts_stay_per_token(tmp_path):
                             github_used=3, env={})
     assert rep["goals"][0].startswith("判斷這個小時") and rep["goals"][-1].startswith("把新的預報發布")
     assert rep["github_used"] == 15                              # the report job's 3 + the forecast job's 12
-    assert runreport.gh_used({"reset": 1, "used": 5}, {"reset": 1, "used": 9}) == 4
-    assert runreport.gh_used({"reset": 1, "used": 5}, {"reset": 2, "used": 9}) is None   # another window or token
+
+
+def test_our_github_requests_are_counted_per_job(monkeypatch, tmp_path):
+    monkeypatch.setenv("SKYGLOW_REPORT_DIR", str(tmp_path / "rep"))
+    monkeypatch.setenv("GITHUB_JOB", "forecast")
+    for url in ("https://api.github.com/repos/o/r/releases/tags/x", "https://uploads.github.com/repos/o/r/releases/1/assets",
+                "https://api.github.com/rate_limit", "https://objects.githubusercontent.com/x", "https://example.org/"):
+        runreport.count_github_call(url)
+    assert runreport.github_calls(tmp_path / "rep") == 2         # rate_limit and other hosts are not counted
+    from skyglow import state
+
+    class _S:
+        def __init__(self):
+            self.headers, self.hooks = {}, {"response": []}
+    gh = state.GitHub("o/r", "t", session=_S())
+
+    class _R:
+        url = "https://api.github.com/repos/o/r/releases/assets/5"
+    for hook in gh.s.hooks["response"]:
+        hook(_R())
+    assert runreport.github_calls(tmp_path / "rep") == 3

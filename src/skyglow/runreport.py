@@ -16,8 +16,11 @@ the 判讀與資料 page.
 Every quota figure is a measurement, never an estimate shown as one:
 - Open-Meteo: the weights recorded in nwp_run by the job that holds the state; jobs without the database show the last
   snapshot (quota.json, written by the last job that held the state) with its time.
-- GitHub API: GET /rate_limit (that call does not count against the limit). GITHUB_TOKEN's limit is per repository,
-  so the "used" figure includes other jobs of the repository running at the same time.
+- GitHub API: our own requests, counted as they are made (state.GitHub, skyglow.kick, this module; one byte per
+  request in SKYGLOW_REPORT_DIR, so the job's separate Python processes add up); the gh commands of the workflow files
+  are not counted. What is left comes from GET /rate_limit, which does not count against the limit. (Differences of
+  two rate_limit readings were tried first: within one job on 2026-11-30 "used" went from 68 to 66, so the window
+  is not fixed and the difference is not this job's use.)
 - Actions time: the run's start and end. "GitHub Actions usage is free for standard GitHub-hosted runners in public
   repositories, and for self-hosted runners" (docs.github.com, Billing and usage, read 2026-11-30).
 The 24-hour outlook assumes the live forecasts use what they used in the last 24 hours and the replay uses its share
@@ -232,6 +235,41 @@ def calls_since(conn, since: int) -> dict:
     return out
 
 
+GITHUB_HOSTS = ("api.github.com", "uploads.github.com")
+
+
+def _calls_file(folder: Path) -> Path:
+    return folder / f"github-calls-{os.environ.get('GITHUB_JOB') or 'job'}.log"
+
+
+def count_github_call(url: str) -> None:
+    """One request of ours to the GitHub API, remembered for this job's report (one byte per request, appended, so
+    the separate Python processes of a job add up). GET /rate_limit is not counted: GitHub does not count it either."""
+    from urllib.parse import urlparse
+
+    u = urlparse(str(url))
+    if (u.hostname or "") not in GITHUB_HOSTS or u.path.rstrip("/") == "/rate_limit":
+        return
+    folder = report_dir(create=False)
+    if folder is None:
+        return
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with _calls_file(folder).open("a", encoding="ascii") as f:
+            f.write(".")
+    except OSError:
+        pass
+
+
+def github_calls(folder: Path | None) -> int | None:
+    if folder is None:
+        return None
+    try:
+        return _calls_file(folder).stat().st_size
+    except OSError:
+        return 0
+
+
 def github_rate(session=None) -> dict | None:
     """GITHUB_TOKEN's core rate limit (GET /rate_limit does not count against it)."""
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -260,6 +298,7 @@ def run_started(session=None) -> int | None:
         import requests
 
         s = session or requests
+        count_github_call(f"{API}/repos/{repo}/actions/runs/{run_id}")
         r = s.get(f"{API}/repos/{repo}/actions/runs/{run_id}", timeout=15,
                   headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                            "User-Agent": "skyglow-tw"})
@@ -350,13 +389,6 @@ def job_start(folder: Path | None) -> dict:
         return {}
 
 
-def gh_used(before: dict | None, after: dict | None) -> int | None:
-    """Requests between two rate_limit readings of the same token, None when they are not comparable."""
-    if not before or not after or before.get("reset") != after.get("reset"):
-        return None
-    return max(0, int(after["used"]) - int(before["used"]))
-
-
 def load_parts(folder: Path) -> list[dict]:
     out = []
     for p in sorted(folder.glob("part-*.json")) if folder and folder.exists() else []:
@@ -369,8 +401,7 @@ def load_parts(folder: Path) -> list[dict]:
 
 def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = None, *, title: str | None = None,
             started: float | None = None, finished: float | None = None, openmeteo: dict | None = None,
-            github: dict | None = None, github_start: dict | None = None, github_used: int | None = None,
-            env=os.environ) -> dict:
+            github: dict | None = None, github_used: int | None = None, env=os.environ) -> dict:
     steps = {k: v for k, v in (steps or {}).items()}
     for p in parts:
         for k, v in (p.get("steps") or {}).items():
@@ -402,8 +433,8 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
     else:
         status = "ok"
     repo, run_id = env.get("GITHUB_REPOSITORY"), env.get("GITHUB_RUN_ID")
-    used_gh = github_used if github_used is not None else gh_used(github_start, github)
-    for p in parts:                                  # other jobs of the run measured their own token
+    used_gh = github_used
+    for p in parts:                                  # other jobs of the run counted their own requests
         if p.get("github_used") is not None:
             used_gh = (used_gh or 0) + int(p["github_used"])
     return {
@@ -415,7 +446,6 @@ def compose(workflow: str, parts: list[dict], steps: dict[str, str] | None = Non
         "seconds": round(finished - started) if started is not None else None,
         "goals": goals, "results": results, "counts": n, "events": events[:30], "steps": steps,
         "used": used, "openmeteo": openmeteo, "github": github, "github_used": used_gh,
-        "github_start_reset": (github_start or {}).get("reset"),
         "billing": "public" if env.get("GITHUB_ACTIONS") == "true" else None,
         "details": "\n\n".join(details)[:12000],
     }
@@ -467,11 +497,9 @@ def markdown(rep: dict) -> str:
     if used.get("thb"):
         out.append(f"- 公路局即時影像：{int(used['thb'])} 張（不計額度）")
     gh = rep.get("github")
-    if gh and rep.get("github_used") is not None:
-        out.append(f"- GitHub API：本輪約 {rep['github_used']} 次（各工作自己的 GITHUB_TOKEN 在開始與結束時 rate_limit 的差，"
-                   "不含報告最後上傳的幾次）")
-    elif gh and rep.get("github_start_reset") not in (None, gh.get("reset")):
-        out.append("- GitHub API：本輪用量無法分開計算（中途跨過每小時的重置時間）")
+    if rep.get("github_used") is not None:
+        out.append(f"- GitHub API：本輪程式發出 {rep['github_used']} 次請求（存取資料、上傳下載；"
+                   "workflow 本身的 gh 指令與報告最後上傳的幾次沒有算進來）")
     if rep.get("seconds") is not None:
         out.append(f"- GitHub Actions：{_duration(rep['seconds'])}" +
                    ("（公開 repo 的標準 runner 不計費、不限分鐘）" if rep.get("billing") == "public" else ""))
@@ -517,7 +545,6 @@ def finish(workflow: str, steps: dict[str, str] | None = None, *, title: str | N
     folder = folder or report_dir()
     for p in extra_parts or []:
         p.save(folder)
-    rate0 = github_rate() if upload else None
     parts = load_parts(folder) if folder else []
     start_info = job_start(folder)
     s = settings or settings_mod.load()
@@ -546,11 +573,8 @@ def finish(workflow: str, steps: dict[str, str] | None = None, *, title: str | N
             om["used_run"] = used_run
             om["used_run_total"] = round(sum(used_run.values()), 1)
     started = (run_started() if upload else None) or start_info.get("t")   # the whole run, by GitHub's own record
-    rate1 = github_rate() if upload else None
-    # this job's own requests: since its start step if it had one (single-job workflows), else since this step began
-    mine = gh_used(start_info.get("github") or rate0, rate1)
     rep = compose(workflow, parts, steps, title=title, started=started, finished=time.time(), openmeteo=om,
-                  github=rate1, github_used=mine)
+                  github=github_rate() if upload else None, github_used=github_calls(folder))
     md = markdown(rep)
     print(md)
     target = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -645,6 +669,8 @@ def runner_part(kind: str, ctx, started: int, error: str | None = None, since: i
         "obs_labels": f"這一輪新增標註 {ctx.new_labels} 筆" if getattr(ctx, "new_labels", None) is not None else "",
     }
     for name, st in (ctx.steps or {}).items():
+        if kind == "backfill" and st.get("ok"):   # backfill_job's own part says what each step achieved
+            continue
         head, _, fam = name.partition("_") if name.startswith(("rollback_", "retrain_", "calibration_")) else (name, "", "")
         label = {"rollback": "檢查是否退回機率校準", "retrain": "訓練機率校準", "calibration": "機率校準"}.get(head, STEP_ZH.get(name, name))
         label = f"{label}（{ {'FIRE': '火燒雲', 'SEA': '雲海', 'GLAZE': '琉璃光'}.get(fam, fam) }）" if fam else label
@@ -768,9 +794,7 @@ def main(argv: list[str] | None = None) -> int:
             s = settings_mod.load()
             if args.snapshot:
                 p.quota = snapshot(s)
-            before, after = job_start(report_dir()).get("github"), github_rate()
-            p.github_used = gh_used(before, after)
-            print(json.dumps({"github_before": before, "github_after": after, "github_used": p.github_used}))
+            p.github_used = github_calls(report_dir())
             p.save()
         elif args.cmd == "finish":
             extra = hourly_parts() if args.workflow == "hourly" and "GUARD_SKIP" in os.environ else []

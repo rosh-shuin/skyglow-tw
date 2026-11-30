@@ -40,6 +40,10 @@ class GitHub:
         self.s = session or requests.Session()
         self.s.headers.update({"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "skyglow-tw"})
+        if hasattr(self.s, "hooks"):          # counted for the run report (skyglow.runreport)
+            from . import runreport
+
+            self.s.hooks.setdefault("response", []).append(lambda r, *a, **k: runreport.count_github_call(r.url))
 
     @staticmethod
     def _ok(r, codes=(200, 201, 204)):

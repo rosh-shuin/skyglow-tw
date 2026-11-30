@@ -40,6 +40,9 @@ class HourlyKick:
         return cls(repo, token, os.environ.get("SKYGLOW_KICK_REF", "main"), **kw)
 
     def _call(self, method: str, path: str, body: dict | None = None):
+        from . import runreport
+
+        runreport.count_github_call(f"{API}{path}")
         req = urllib.request.Request(f"{API}{path}", method=method,
                                      data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Authorization": f"Bearer {self.token}",
