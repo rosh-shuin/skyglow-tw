@@ -212,6 +212,17 @@ def run(ctx, days_back: int | None = None, max_days: int = 0) -> dict:
 STATUS_KEY = "replay_status"
 
 
+def day_fits(ctx) -> bool:
+    """Whether the next missing day (by the last result, else a typical 450 calls) fits the replay budget now. The
+    hourly run replays only then, so the room the nightly could not use is not left idle until the next night."""
+    rs = db.loads(db.get_meta(ctx.conn, STATUS_KEY)) or {}
+    pend = rs.get("pending")
+    if rs and not pend:
+        return False
+    need = float((pend or [{}])[0].get("weight") or 450.0)
+    return budget_for_replay(ctx).room() >= need
+
+
 def report_lines(out: dict | None) -> list[tuple[str, str, str]]:
     """(status, target, detail) lines of a run() result for the run report."""
     if not out:

@@ -618,6 +618,11 @@ def hourly(ctx: Context) -> Context:
         label(ctx)
     with Step(ctx, "obs_labels", fatal=False):
         obs_labels(ctx)
+    from . import backfill
+
+    if backfill.day_fits(ctx):   # the same replay as the nightly, a little at a time when a whole day fits
+        with Step(ctx, "replay", fatal=False):
+            ctx.facts["replay"] = backfill.run(ctx, max_days=2)
     with Step(ctx, "evaluate", fatal=False):
         if ctx.new_labels:
             backtest.online_update(conn, s, now, ctx.notes)

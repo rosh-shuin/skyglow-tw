@@ -70,11 +70,36 @@ def test_runner_logs_the_run(settings):
     assert runner.run("hourly", pipeline.hourly) == 0
     c = db.connect(settings.db_path)
     row = c.execute("SELECT status, steps FROM run_log").fetchone()
-    assert row["status"] == "ok" and "score" in json.loads(row["steps"]) and "replay" not in json.loads(row["steps"])
+    assert row["status"] == "ok" and "score" in json.loads(row["steps"])
     m = json.loads((settings.home / "export" / "metrics.json").read_text(encoding="utf-8"))
     assert m["health"]["expected_hours_7d"] == 1
     assert m["sites_total"] == 96 and m["sites_active"] == len(NORTH_TIP)
     c.close()
+
+
+def test_hourly_replays_only_when_a_whole_day_fits(settings, conn, monkeypatch):
+    """The hourly run calls the nightly's replay (backfill.run, at most 2 days) only when the next missing day fits
+    the budget, so on most hours its report has no replay lines."""
+    from recorded import RecordedTransport
+    from skyglow import backfill
+    from skyglow.ingest import openmeteo as om
+
+    calls = []
+    monkeypatch.setattr(backfill, "run", lambda ctx, days_back=None, max_days=0: calls.append(max_days) or {})
+    now = timeutil.parse_iso("2026-11-28T09:17:00+08:00")
+    ctx = pipeline.Context(settings, conn, now, RecordedTransport())
+    db.set_meta(conn, "replay_status", db.dumps({"at": now, "pending": [{"date": "2026-11-20", "weight": 437.0}]}))
+    assert backfill.day_fits(ctx)                                     # nothing spent yet: 4,500 of room
+    om.record(conn, settings.home, "hc_site_f", "u", [], [], 0, [om.Point(1, 1)], None, now - 7200, 4200.0, "ok", None)
+    assert not backfill.day_fits(ctx)                                 # 300 of the day's 4,500 left: the day waits
+    db.set_meta(conn, "replay_status", db.dumps({"at": now, "pending": []}))
+    assert not backfill.day_fits(ctx)                                 # nothing missing
+    conn.commit()
+    rc = runner.run("hourly", pipeline.hourly)
+    row = conn.execute("SELECT steps, error FROM run_log ORDER BY started_at DESC LIMIT 1").fetchone()
+    assert rc == 0, row["error"]
+    steps = json.loads(row["steps"])
+    assert calls == [] and "replay" not in steps and "score" in steps
 
 
 def test_no_terrain_means_no_forecast(bare_settings):
