@@ -1,17 +1,46 @@
-12:46:55 window 2026-10-14 00Z – 2026-10-15 12Z
-12:52:22 NWSTG: 3038 files, 34685 messages, 5289 decoded, 60 station profiles in window, 1.43 GB, 327 s
-12:52:22   59134 廈門 Xiamen 309 km: 4 soundings, median 187 levels; 10-15 00Z: 1000hPa z=163.0 T=22.8 Td=18.3, 925hPa z=839.0 T=17.7 Td=15.5, 850hPa z=1562.0 T=14.2 Td=12.9, 700hPa z=3196.0 T=9.5 Td=3.8, 700hPa z=3197.0 T=9.5 Td=3.8, 500hPa z=5923.0 T=-4.1 Td=-26.4
-12:52:22   47918 石垣島 Ishigakijima 329 km: 4 soundings, median 123 levels; 10-15 00Z: 1000hPa z=151.0 T=24.8 Td=20.9, 925hPa z=829.0 T=19.6 Td=17.5, 850hPa z=1555.0 T=15.0 Td=14.1, 700hPa z=3185.0 T=9.6 Td=2.6, 500hPa z=5910.0 T=-3.7 Td=-31.7
-12:52:22   58847 福州 Fuzhou 316 km: 4 soundings, median 185 levels; 10-15 00Z: 1000hPa z=174.0 T=21.3 Td=18.0, 925hPa z=864.0 T=16.5 Td=15.1, 850hPa z=1580.0 T=12.0 Td=11.4, 700hPa z=3191.0 T=9.5 Td=-7.9, 500hPa z=5905.0 T=-5.5 Td=-27.6
-12:52:22   59316 汕頭 Shantou 443 km: 4 soundings, median 204 levels; 10-15 00Z: 1000hPa z=155.0 T=23.4 Td=16.9, 925hPa z=832.0 T=19.2 Td=15.0, 850hPa z=1553.0 T=15.2 Td=10.6, 700hPa z=3190.0 T=11.6 Td=0.4, 500hPa z=5910.0 T=-4.8 Td=-20.0
-12:52:23 cannot open wetPf2_C2E1.2026.287.00.01.G24_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
-12:52:23 cannot open wetPf2_C2E1.2026.287.00.02.G03_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
-12:52:23 cannot open wetPf2_C2E1.2026.287.00.02.G07_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
-12:52:28 COSMIC-2 2026-10-14: 1 profiles in box (6 s, 0.24 GB so far, 5377 members, 1 with BUFR refractivity so far)
-12:52:34 COSMIC-2 2026-10-15: 2 profiles in box (5 s, 0.50 GB so far, 11100 members, 3 with BUFR refractivity so far)
-12:52:34 COSMIC-2: 3 good profiles in box, using the 3 nearest to Taiwan; background (ancMet_type) {'ECMWF': 3}
-12:52:34   wetPf2 ref vs its own T/P/e: median |diff| 0.0 %; wetPf2 ref minus BUFR N: {'median': 0.199, 'p90_abs': 0.999, 'n': 554}
-12:52:34   example C2E1.2026.287.19.15.G07 2026-10-14 19:12 (24.46,118.55) lowest 0.95 km, background ECMWF; (z km, P, T, N_bufr): [(0.95, 912.0, 18.0, None), (2.8, 733.1, 10.7, 235.60661087835533), (4.65, 586.1, 3.2, 175.69682998313155), (6.5, 464.5, -8.0, 137.9268806437034), (8.35, 364.1, -20.3, 111.72799769549728), (10.2, 282.1, -33.4, 91.69024033427331)]
-12:52:34 Open-Meteo plan: 5 runs, 4 stations, 3 RO profiles, models ['ecmwf_ifs025', 'ncep_gfs_seamless', 'dwd_icon_seamless']
-12:52:54 Open-Meteo: 21 requests, 185 weighted calls, 0 failed
-12:52:54 done in 6.0 min; 0 errors
+12:54:42 window 2026-10-01 00Z – 2026-10-31 12Z
+12:59:52 NWSTG: 3038 files, 34685 messages, 5289 decoded, 693 station profiles in window, 1.43 GB, 310 s
+12:59:52   58847 福州 Fuzhou 316 km: 61 soundings, median 197 levels; 10-16 00Z: 1000hPa z=168.0 T=20.3 Td=17.1, 925hPa z=864.0 T=16.7 Td=14.1, 850hPa z=1588.0 T=16.9 Td=10.8, 700hPa z=3212.0 T=11.2 Td=-10.7, 700hPa z=3215.0 T=11.2 Td=-11.1, 500hPa z=5921.0 T=-5.4 Td=-39.6
+12:59:52   59316 汕頭 Shantou 443 km: 61 soundings, median 197 levels; 10-16 00Z: 1000hPa z=152.0 T=23.0 Td=18.4, 925hPa z=829.0 T=18.6 Td=15.5, 850hPa z=1557.0 T=16.9 Td=10.2, 700hPa z=3197.0 T=10.0 Td=1.2, 500hPa z=5910.0 T=-5.0 Td=-33.8
+12:59:52   47918 石垣島 Ishigakijima 329 km: 58 soundings, median 41 levels; 10-16 00Z: 1000hPa z=154.0 T=26.0 Td=23.0, 925hPa z=837.0 T=20.2 Td=20.0, 850hPa z=1567.0 T=17.6 Td=14.7, 700hPa z=3200.0 T=9.6 Td=4.7, 500hPa z=5930.0 T=-3.9 Td=-28.9
+12:59:52   59134 廈門 Xiamen 309 km: 60 soundings, median 192 levels; 10-16 12Z: 1000hPa z=141.0 T=24.3 Td=20.6, 925hPa z=840.0 T=20.6 Td=18.1, 850hPa z=1567.0 T=18.8 Td=10.8, 700hPa z=3214.0 T=11.9 Td=-5.4, 500hPa z=5956.0 T=-5.3 Td=-25.1
+12:59:53 cannot open wetPf2_C2E2.2026.274.00.00.R09_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
+12:59:53 cannot open wetPf2_C2E2.2026.274.00.01.E25_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
+12:59:53 cannot open wetPf2_C2E2.2026.274.00.01.G09_0001.0001_nc (104 bytes, b'CDF\x01'): PermissionError(1, 'Operation not permitted')
+12:59:58 COSMIC-2 2026-10-01: 12 profiles in box (5 s, 0.22 GB so far, 4876 members, 12 with BUFR refractivity so far)
+13:00:03 COSMIC-2 2026-10-02: 13 profiles in box (6 s, 0.49 GB so far, 10765 members, 25 with BUFR refractivity so far)
+13:00:09 COSMIC-2 2026-10-03: 14 profiles in box (6 s, 0.75 GB so far, 16488 members, 39 with BUFR refractivity so far)
+13:00:15 COSMIC-2 2026-10-04: 11 profiles in box (5 s, 1.01 GB so far, 22268 members, 50 with BUFR refractivity so far)
+13:00:20 COSMIC-2 2026-10-05: 11 profiles in box (6 s, 1.30 GB so far, 28467 members, 61 with BUFR refractivity so far)
+13:00:26 COSMIC-2 2026-10-06: 12 profiles in box (6 s, 1.57 GB so far, 34327 members, 73 with BUFR refractivity so far)
+13:00:31 COSMIC-2 2026-10-07: 15 profiles in box (5 s, 1.82 GB so far, 39962 members, 88 with BUFR refractivity so far)
+13:00:37 COSMIC-2 2026-10-08: 15 profiles in box (6 s, 2.10 GB so far, 46008 members, 103 with BUFR refractivity so far)
+13:00:43 COSMIC-2 2026-10-09: 12 profiles in box (6 s, 2.36 GB so far, 51771 members, 115 with BUFR refractivity so far)
+13:00:48 COSMIC-2 2026-10-10: 10 profiles in box (5 s, 2.61 GB so far, 57362 members, 125 with BUFR refractivity so far)
+13:00:54 COSMIC-2 2026-10-11: 16 profiles in box (6 s, 2.89 GB so far, 63338 members, 141 with BUFR refractivity so far)
+13:01:00 COSMIC-2 2026-10-12: 15 profiles in box (6 s, 3.14 GB so far, 68981 members, 156 with BUFR refractivity so far)
+13:01:04 COSMIC-2 2026-10-13: 8 profiles in box (5 s, 3.35 GB so far, 73679 members, 164 with BUFR refractivity so far)
+13:01:10 COSMIC-2 2026-10-14: 8 profiles in box (5 s, 3.60 GB so far, 79056 members, 172 with BUFR refractivity so far)
+13:01:15 COSMIC-2 2026-10-15: 9 profiles in box (5 s, 3.85 GB so far, 84779 members, 181 with BUFR refractivity so far)
+13:01:20 COSMIC-2 2026-10-16: 7 profiles in box (5 s, 4.10 GB so far, 90220 members, 188 with BUFR refractivity so far)
+13:01:25 COSMIC-2 2026-10-17: 10 profiles in box (5 s, 4.30 GB so far, 94847 members, 198 with BUFR refractivity so far)
+13:01:29 COSMIC-2 2026-10-18: 12 profiles in box (5 s, 4.51 GB so far, 99515 members, 210 with BUFR refractivity so far)
+13:01:33 COSMIC-2 2026-10-19: 6 profiles in box (4 s, 4.70 GB so far, 103735 members, 216 with BUFR refractivity so far)
+13:01:38 COSMIC-2 2026-10-20: 8 profiles in box (4 s, 4.91 GB so far, 108392 members, 224 with BUFR refractivity so far)
+13:01:42 COSMIC-2 2026-10-21: 6 profiles in box (5 s, 5.12 GB so far, 113110 members, 230 with BUFR refractivity so far)
+13:01:47 COSMIC-2 2026-10-22: 9 profiles in box (5 s, 5.34 GB so far, 117807 members, 239 with BUFR refractivity so far)
+13:01:51 COSMIC-2 2026-10-23: 10 profiles in box (4 s, 5.53 GB so far, 122030 members, 249 with BUFR refractivity so far)
+13:01:55 COSMIC-2 2026-10-24: 5 profiles in box (3 s, 5.69 GB so far, 125719 members, 254 with BUFR refractivity so far)
+13:01:58 COSMIC-2 2026-10-25: 9 profiles in box (4 s, 5.86 GB so far, 129396 members, 263 with BUFR refractivity so far)
+13:02:02 COSMIC-2 2026-10-26: 7 profiles in box (4 s, 6.04 GB so far, 133278 members, 270 with BUFR refractivity so far)
+13:02:07 COSMIC-2 2026-10-27: 14 profiles in box (5 s, 6.25 GB so far, 137951 members, 284 with BUFR refractivity so far)
+13:02:11 COSMIC-2 2026-10-28: 9 profiles in box (5 s, 6.46 GB so far, 142545 members, 293 with BUFR refractivity so far)
+13:02:15 COSMIC-2 2026-10-29: 3 profiles in box (4 s, 6.65 GB so far, 146730 members, 296 with BUFR refractivity so far)
+13:02:19 COSMIC-2 2026-10-30: 6 profiles in box (4 s, 6.84 GB so far, 150716 members, 302 with BUFR refractivity so far)
+13:02:23 COSMIC-2 2026-10-31: 9 profiles in box (4 s, 7.02 GB so far, 154716 members, 311 with BUFR refractivity so far)
+13:02:23 COSMIC-2: 311 good profiles in box, using the 180 nearest to Taiwan; background (ancMet_type) {'ECMWF': 180}
+13:02:23   wetPf2 ref vs its own T/P/e: median |diff| 0.0 %; wetPf2 ref minus BUFR N: {'median': 0.051, 'p90_abs': 1.045, 'n': 31229}
+13:02:23   example C2E4.2026.274.00.15.R08 2026-10-01 00:12 (22.61,120.26) lowest 1.85 km, background ECMWF; (z km, P, T, N_bufr): [(1.85, 820.1, 17.8, None), (3.55, 670.5, 8.9, 201.58374815376678), (5.25, 544.9, 2.2, 155.72212427197397), (6.95, 439.8, -10.1, 132.93421773403963), (8.65, 351.2, -21.6, 110.29302194629052), (10.35, 277.5, -34.2, 90.54699599859966)]
+13:02:24 Open-Meteo plan: 63 runs, 4 stations, 180 RO profiles, models ['ecmwf_ifs025', 'ncep_gfs_seamless', 'dwd_icon_seamless']
+13:11:47 Open-Meteo: 345 requests, 3694 weighted calls, 0 failed
+13:11:48 done in 17.1 min; 0 errors
