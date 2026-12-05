@@ -577,9 +577,26 @@ def ocr_indices(rgb: np.ndarray) -> dict:
                 continue
             nums = re.findall(r"-?\d{1,3}\.\d", txt)
             if "TOTAL" in txt.upper() and len(nums) >= 2:
-                out = {"text": txt, "K": float(nums[0]), "TT": float(nums[1])}
-                break
+                return {"text": txt, "K": float(nums[0]), "TT": float(nums[1])}
             out.setdefault("text", txt)
+        # other box layouts (46695 prints LFC, EL, CAPE and CIN too): read the whole box, take the TOTAL line
+        crop = rgb[70:300, 551:751].astype(float).mean(axis=2).astype(np.uint8)
+        im = Image.fromarray(crop).resize((crop.shape[1] * 4, crop.shape[0] * 4), Image.LANCZOS)
+        im = im.point(lambda v: 0 if v < 150 else 255)
+        canvas = Image.new("L", (im.width + 40, im.height + 40), 255)
+        canvas.paste(im, (20, 20))
+        path = os.path.join(tmp, "box.png")
+        canvas.save(path)
+        try:
+            txt = subprocess.run(["tesseract", path, "stdout", "--psm", "6", "-c",
+                                  "tessedit_char_whitelist=0123456789.-=KINDXTOAL "],
+                                 capture_output=True, text=True, timeout=60).stdout
+        except Exception:                                     # noqa: BLE001
+            return out
+        for line in txt.splitlines():
+            nums = re.findall(r"-?\d{1,3}\.\d", line)
+            if "TOTAL" in line.upper() and len(nums) >= 2:
+                return {"text": line.strip(), "K": float(nums[0]), "TT": float(nums[1])}
     return out
 
 
@@ -630,6 +647,10 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                     if ocr.get("K") is not None and ocr.get("TT") is not None:
                         row["check"] = "within 1 C" if max(abs(k - ocr["K"]), abs(tt - ocr["TT"])) <= 1.0 \
                             else "differs"
+            for p in CH_LEVELS:
+                v = lv.get(p) or {}
+                row[f"T{p}"] = None if v.get("t") is None else round(v["t"], 2)
+                row[f"Td{p}"] = None if v.get("td") is None else round(v["td"], 2)
             st[f"check_{row['check']}"] += 1
             if st["charts"] <= 3:
                 log(f"  {sid} {ts:%m-%d %HZ}: surface T {dig.get('T_sfc')} Td {dig.get('Td_sfc')} at "
