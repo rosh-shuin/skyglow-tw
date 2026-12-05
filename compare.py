@@ -427,6 +427,7 @@ CH_X0, CH_YB, CH_CPX, CH_SKEW = 156.0, 862.0, 9.917, 1.0
 CH_LEFT, CH_RIGHT, CH_TOP, CH_BOTTOM = 157, 750, 70, 860
 CH_BOX = (548, 0, 760, 300)                 # printed index box (x0, y0, x1, y1), ignored when tracing
 CH_LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300]
+CH_STATIC_BLUE = [(284, 299, 532, 547), (463, 477, 378, 392), (621, 635, 230, 244)]   # fixed pure-blue marks on every chart
 
 
 def ch_y(p: float) -> float:
@@ -492,12 +493,14 @@ def _td_at_level(red: np.ndarray, tmask: np.ndarray, p: float) -> tuple[float | 
     return ch_t(xb + f * (xa - xb), y), abs(xa - xb) / 2 / CH_CPX
 
 
-def _long_components(mask: np.ndarray, min_rows: int) -> np.ndarray:
-    """Keep the 8-connected pixel groups that span at least min_rows rows (pieces of the T line), dropping strays."""
+def _long_components(mask: np.ndarray, min_rows: int, radius: int = 3) -> np.ndarray:
+    """Keep the pixel groups (pixels within `radius` px count as connected: the T line's pure-colour core is broken
+    every few rows where other lines cross it) that span at least min_rows rows, dropping strays."""
     ys, xs = np.nonzero(mask)
     pts = set(zip(ys.tolist(), xs.tolist()))
     seen: set = set()
     keep = np.zeros_like(mask)
+    offsets = [(dy, dx) for dy in range(-radius, radius + 1) for dx in range(-radius, radius + 1) if dy or dx]
     for p in list(pts):
         if p in seen:
             continue
@@ -506,12 +509,11 @@ def _long_components(mask: np.ndarray, min_rows: int) -> np.ndarray:
         while stack:
             y, x = stack.pop()
             members.append((y, x))
-            for dy in (-1, 0, 1):
-                for dx in (-1, 0, 1):
-                    q = (y + dy, x + dx)
-                    if q in pts and q not in seen:
-                        seen.add(q)
-                        stack.append(q)
+            for dy, dx in offsets:
+                q = (y + dy, x + dx)
+                if q in pts and q not in seen:
+                    seen.add(q)
+                    stack.append(q)
         rows = [y for y, _ in members]
         if max(rows) - min(rows) + 1 >= min_rows:
             for y, x in members:
@@ -582,7 +584,7 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
     # line cores only: T is drawn in pure (2, 2, 254) and Td in (255, 0, 0); dry adiabats and the CAPE/CIN hatching are
     # lighter blues, so they drop out here. Isolated core-coloured pixels (where a thin line happens to hit the pure
     # colour) are removed by requiring a neighbour in the row above or below, and short pieces by requiring each
-    # connected piece of the T line to span 15 rows.
+    # connected piece of the T line to span 13 rows.
     red = (R >= 240) & (G <= 30) & (B <= 30) & area
     blue = (R <= 5) & (G <= 5) & (B >= 245) & area
     nb = np.zeros_like(blue)
@@ -591,7 +593,9 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
         nb[:-1, :] |= np.roll(blue, dx, axis=1)[1:, :]
     blue &= nb
     out: dict = {"ok": False}
-    tmask = _long_components(blue, 15)
+    for y0, y1, x0, x1 in CH_STATIC_BLUE:
+        blue[y0:y1 + 1, x0:x1 + 1] = False
+    tmask = _long_components(blue, 13)
     rows_t = np.flatnonzero(tmask.any(axis=1))
     if rows_t.size == 0:
         out["why"] = "no T line"
