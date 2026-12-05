@@ -9,14 +9,15 @@
 
 | 資料 | 來源 | 授權 |
 |---|---|---|
-| 探空（板橋、花蓮等台灣測站） | NOAA NCEI Integrated Global Radiosonde Archive v2（IGRA2，data-y2d） | 美國政府公開資料 |
-| 福衛七號／COSMIC-2 掩星 | UCAR COSMIC Program，CDAAC 近即時 level2 `wetPf2` | UCAR 資料使用條款，需註明來源 |
+| 探空（台灣周邊 500 km 內：石垣島、廈門、福州、汕頭） | NOAA NCEI NWSTG 全球高空 BUFR 月檔（GTS） | 美國政府公開資料 |
+| 福衛七號／COSMIC-2 掩星 | UCAR COSMIC Program，CDAAC 近即時 level2 `wetPf2`（1D-Var 溫濕度）與 `bfrPrf`（觀測折射率） | UCAR 資料使用條款，需註明來源 |
 | 預報剖面 | Open-Meteo Single Runs API：`ecmwf_ifs025`、`ncep_gfs_seamless`、`dwd_icon_seamless` | CC BY 4.0 |
 
 ## 計分方式
 
 - 相符率：同一層次預報溫度與觀測差 ≤1 °C 且露點差 ≤2 °C 的比例；每個模式都用完全相同的探空與層次（交集）。
-- 掩星另以折射率比較（不依賴模式背景場）：模式由 T、RH、P 算 N＝77.6P/T＋3.73×10⁵e/T²，與 `Ref_obs` 比相對差。
-- `wetPf2` 的溫度與水氣是 1D-Var 反演，含模式背景場（檔案的 `ancMet_type` 記錄是哪個），與該背景模式的比較會偏好。
+- 掩星另以折射率比較（不依賴模式背景場）：模式由 T、RH、P 算 N＝77.6P/T＋3.73×10⁵e/T²，與 `bfrPrf` 的觀測折射率比相對差。
+- `wetPf2` 的溫度與水氣是 1D-Var 反演，初始猜測是 ECMWF（檔案 `fgsPrf`＝`echPrf`），與 ECMWF 的比較會占便宜；主要結果只用觀測折射率涵蓋到的高度。
+- 台灣本身的探空（板橋 46692、花蓮 46699）不在 IGRA2（2023 年後無資料）也不在 2026 年 10 月的 NWSTG 檔，因此以周邊測站代替。
 - 雲海相關特徵（1000–700 hPa）：RH≥95% 飽和層（底 <2500 m）與逆溫的有無一致率，沿用 skyglow-tw 的 `saturated_layers`。
 - 95% 信賴區間用以探空（或掩星剖面）為單位的 bootstrap。

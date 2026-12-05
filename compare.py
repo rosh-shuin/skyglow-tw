@@ -48,7 +48,7 @@ SAT_BASE_MAX_M = 2500.0
 TOL_T, TOL_TD, TOL_N = 1.0, 2.0, 2.0
 LEADS = (12, 24)
 TW_CENTER = (23.7, 121.0)
-RO_BOX = (21.0, 26.5, 118.5, 123.5)                      # lat min, lat max, lon min, lon max
+RO_BOX = (19.0, 28.5, 116.0, 126.0)                      # lat min, lat max, lon min, lon max
 HEIGHT_BINS = [(0.0, 2.0), (2.0, 5.0), (5.0, 10.0)]
 NEAR_ALL = {47918: (24.34, 124.16), 59134: (24.48, 118.08), 58847: (26.08, 119.28), 59316: (23.35, 116.68),
             58665: (28.62, 121.42), 98223: (18.18, 120.53), 45004: (22.31, 114.17), 47936: (26.21, 127.69)}
@@ -268,6 +268,27 @@ def _assemble(wmo: int, head: dict, cols: dict, st: Counter) -> dict | None:
             "lon": float(head["longitude"]) if _ok(head.get("longitude")) else None}
 
 
+def fill_heights(levels: list[dict]) -> int:
+    """Fill missing geopotential heights level by level with the hypsometric equation (virtual temperature from T
+    and Td), starting from the levels that report a height. levels are sorted by pressure, highest first."""
+    def tv(L):
+        t = L["t"] + 273.15
+        if L["td"] is None:
+            return t
+        e = es(L["td"])
+        q = 0.622 * e / max(L["p"] - 0.378 * e, 1.0)
+        return t * (1 + 0.61 * q)
+    filled = 0
+    for order in (range(1, len(levels)), range(len(levels) - 2, -1, -1)):
+        for i in order:
+            j = i - 1 if order.step == 1 else i + 1
+            a, b = levels[j], levels[i]
+            if b["z"] is None and a["z"] is not None and a["t"] is not None and b["t"] is not None:
+                b["z"] = a["z"] + 29.27 * 0.5 * (tv(a) + tv(b)) * math.log(a["p"] / b["p"])
+                filled += 1
+    return filled
+
+
 def nwstg_month_url(year: int, month: int) -> str | None:
     r = http_get(NWSTG)
     names = sorted(set(re.findall(rf'href="(Upperair-BUFR_d{year}{month:02d}_c\d{{8}}\.tar\.gz)"', r.text)))
@@ -331,7 +352,6 @@ def load_sondes(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]:
                                         old[f] = L[f]
         st["bytes"] += src.n
         r.close()
-    info["sonde_counts"] = dict(st)
     log(f"NWSTG: {st['members']} files, {st['messages']} messages, {st['decoded']} decoded, "
         f"{st['profiles']} station profiles in window, {st['bytes'] / 1e9:.2f} GB, {time.time() - t_start:.0f} s")
     sondes: dict[str, list[dict]] = defaultdict(list)
@@ -344,9 +364,12 @@ def load_sondes(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]:
             L["sfc"] = False
         if sum(1 for L in levels if L["t"] is not None) < 5:
             continue
+        levels = [L for L in levels if L["t"] is not None]
+        st["heights_filled"] += fill_heights(levels)
         levels[0]["sfc"] = True
         sondes[str(wmo)].append({"id": str(wmo), "time": ts, "levels": levels, "psfc": levels[0]["p"],
                                  "parts": cur["parts"], "n_levels": len(levels)})
+    info["sonde_counts"] = dict(st)
     meta = {}
     for sid, snds in sondes.items():
         la, lo = pos.get(int(sid), NEAR[int(sid)])
@@ -662,6 +685,20 @@ def ro_n_at(prof: dict, zkm: float) -> float | None:
         return None
     f = 0.0 if z1 == z0 else (zkm - z0) / (z1 - z0)
     return float(math.exp(math.log(n[j - 1]) + f * (math.log(n[j]) - math.log(n[j - 1]))))
+
+
+def ro_z_at_p(prof: dict, p: float) -> float | None:
+    P, Z = prof["p"], prof["z"]
+    ok = np.isfinite(P) & (P > 0) & np.isfinite(Z)
+    if ok.sum() < 2:
+        return None
+    lp, z = np.log(P[ok]), Z[ok]
+    k = np.argsort(lp)
+    lp, z = lp[k], z[k]
+    x = math.log(p)
+    if x < lp[0] or x > lp[-1]:
+        return None
+    return float(np.interp(x, lp, z))
 
 
 def ro_at_p(prof: dict, p: float) -> dict | None:
@@ -1083,11 +1120,14 @@ def score_ro(ro: list[dict], ro_out: dict) -> tuple[dict, list[dict]]:
                 zkm = x["z"] / 1000.0
                 n_obs = ro_n_at(prof, zkm)
                 tp = ro_at_p(prof, p)
+                zp = ro_z_at_p(prof, p)
+                observed = (prof.get("n_obs") is not None and zp is not None
+                            and zp >= float(prof["n_obs_z"][0]))
                 rows.append({"id": prof["id"], "time": prof["time"].isoformat(), "lead": prof["lead"],
                              "lat": round(prof["lat"], 3), "lon": round(prof["lon"], 3), "model": m, "p": p,
                              "z_km": round(zkm, 3), "N_obs": n_obs, "N_model": refractivity(p, x["t"], x["rh"]),
                              "T_ro": None if tp is None else tp["t"], "Td_ro": None if tp is None else tp["td"],
-                             "Tm": x["t"], "Tdm": x["td"], "RHm": x["rh"]})
+                             "Tm": x["t"], "Tdm": x["td"], "RHm": x["rh"], "observed_level": observed})
     res: dict = {"n_profiles": len(ro),
                  "lowest_km_quantiles": [round(float(q), 2) for q in np.percentile([p["lowest_km"] for p in ro],
                                                                                    [10, 25, 50, 75, 90])]
@@ -1133,24 +1173,27 @@ def score_ro(ro: list[dict], ro_out: dict) -> tuple[dict, list[dict]]:
     N["ci95"], N["pairwise_diff_ci95"] = bootstrap(per_model, {"within_2pct": ("hit", "pct"),
                                                               "rmse_pct": ("sq", "rms")})
     res["refractivity"] = N
-    # wetPf2 temperature / dew point (1D-Var retrieval with a model background: partly circular)
-    by2: dict = defaultdict(dict)
-    for r in rows:
-        if r["T_ro"] is not None and r["Td_ro"] is not None and r["p"] in COMMON and r["p"] >= 500:
-            by2[(r["id"], r["p"])][r["model"]] = {**r, "To": r["T_ro"], "Tdo": r["Td_ro"],
-                                                  "RHo": rh_from_td(r["T_ro"], r["Td_ro"])}
-    keys2 = sorted(k for k, d in by2.items() if all(m in d for m in MODELS))
-    clusters2: dict = defaultdict(list)
-    for k in keys2:
-        clusters2[k[0]].append(k)
-    W: dict = {"n_levels": len(keys2), "n_profiles": len(clusters2), "models": {}, "layers": {}}
-    for m in MODELS:
-        W["models"][m] = block([by2[k][m] for k in keys2])
-        W["layers"][m] = {"1000-850": block([by2[k][m] for k in keys2 if k[1] in LOW]),
-                          "700-500": block([by2[k][m] for k in keys2 if k[1] in MID])}
-    per_model2 = {m: sums_by_cluster(clusters2, lambda k, m=m: by2[k][m]) for m in MODELS}
-    W["ci95"], W["pairwise_diff_ci95"] = bootstrap(per_model2, SONDE_SPEC)
-    res["wetpf2_skewt"] = W
+    # wetPf2 temperature / dew point: 1D-Var retrieval whose first guess is ECMWF (fgsPrf = echPrf). Below the lowest
+    # observed refractivity it is the first guess itself, so the headline uses observed levels only.
+    for tag, only_obs in (("wetpf2_skewt", True), ("wetpf2_skewt_all_levels", False)):
+        by2: dict = defaultdict(dict)
+        for r in rows:
+            if (r["T_ro"] is not None and r["Td_ro"] is not None and r["p"] in COMMON and r["p"] >= 500
+                    and (r["observed_level"] or not only_obs)):
+                by2[(r["id"], r["p"])][r["model"]] = {**r, "To": r["T_ro"], "Tdo": r["Td_ro"],
+                                                      "RHo": rh_from_td(r["T_ro"], r["Td_ro"])}
+        keys2 = sorted(k for k, d in by2.items() if all(m in d for m in MODELS))
+        clusters2: dict = defaultdict(list)
+        for k in keys2:
+            clusters2[k[0]].append(k)
+        W: dict = {"n_levels": len(keys2), "n_profiles": len(clusters2), "models": {}, "layers": {}}
+        for m in MODELS:
+            W["models"][m] = block([by2[k][m] for k in keys2])
+            W["layers"][m] = {"1000-850": block([by2[k][m] for k in keys2 if k[1] in LOW]),
+                              "700-500": block([by2[k][m] for k in keys2 if k[1] in MID])}
+        per_model2 = {m: sums_by_cluster(clusters2, lambda k, m=m: by2[k][m]) for m in MODELS}
+        W["ci95"], W["pairwise_diff_ci95"] = bootstrap(per_model2, SONDE_SPEC)
+        res[tag] = W
     return res, rows
 
 
