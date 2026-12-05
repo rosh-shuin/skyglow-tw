@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Taiwan radiosondes (IGRA2) and FORMOSAT-7/COSMIC-2 radio-occultation profiles (UCAR CDAAC near-real-time wetPf2)
-compared with archived runs of ECMWF IFS 0.25°, GFS and ICON (Open-Meteo Single Runs API).
+"""Radiosondes around Taiwan (NOAA NCEI NWSTG GTS BUFR archive) and FORMOSAT-7/COSMIC-2 radio-occultation profiles
+(UCAR CDAAC near-real-time wetPf2 and bfrPrf) compared with archived runs of ECMWF IFS 0.25°, GFS and ICON
+(Open-Meteo Single Runs API).
 
 Runs on GitHub Actions (the machine that wrote it cannot reach these hosts). Writes to --out: matched CSVs,
-summary.json, report.md and run_log.txt. No credentials: IGRA2 (NOAA NCEI), COSMIC-2 (UCAR COSMIC Program) and
+summary.json, report.md and run_log.txt. No credentials: NWSTG BUFR (NOAA NCEI), COSMIC-2 (UCAR COSMIC Program) and
 Open-Meteo (CC BY 4.0) are open data.
 
 Similarity ("相符率") = share of level comparisons where the forecast temperature is within ±1 °C AND the dew point
@@ -49,6 +50,8 @@ LEADS = (12, 24)
 TW_CENTER = (23.7, 121.0)
 RO_BOX = (21.0, 26.5, 118.5, 123.5)                      # lat min, lat max, lon min, lon max
 HEIGHT_BINS = [(0.0, 2.0), (2.0, 5.0), (5.0, 10.0)]
+NEAR_ALL = {47918: (24.34, 124.16), 59134: (24.48, 118.08), 58847: (26.08, 119.28), 59316: (23.35, 116.68),
+            58665: (28.62, 121.42), 98223: (18.18, 120.53), 45004: (22.31, 114.17), 47936: (26.21, 127.69)}
 
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "skyglow-tw sounding comparison (+https://github.com/rosh-shuin/skyglow-tw)"
@@ -138,136 +141,226 @@ def saturated_layers(rows: list[dict], rh_sat: float) -> list[tuple[float, float
     return layers
 
 
-# ------------------------------------------------------------------------------------------------ IGRA2 radiosondes
+# ------------------------------------------------------------------------------------------------ radiosondes (GTS BUFR)
 
-IGRA_DIRS = [
-    "https://www.ncei.noaa.gov/data/integrated-global-radiosonde-archive/access/data-y2d/",
-    "https://www.ncei.noaa.gov/pub/data/igra/data/data-y2d/",
-]
-IGRA_LISTS = [
-    "https://www.ncei.noaa.gov/pub/data/igra/igra2-station-list.txt",
-    "https://www.ncei.noaa.gov/data/integrated-global-radiosonde-archive/doc/igra2-station-list.txt",
-]
-
-
-def igra_station_list() -> dict:
-    for url in IGRA_LISTS:
-        try:
-            r = http_get(url)
-        except RuntimeError as exc:
-            log(str(exc))
-            continue
-        if r.status_code != 200:
-            log(f"IGRA2 station list {url}: HTTP {r.status_code}")
-            continue
-        out = {}
-        for line in r.text.splitlines():
-            parts = line.split()
-            if len(parts) < 7 or not parts[0].startswith("TW"):
-                continue
-            try:
-                out[parts[0]] = {"id": parts[0], "lat": float(parts[1]), "lon": float(parts[2]),
-                                 "elev": float(parts[3]), "name": " ".join(parts[4:-3]),
-                                 "first": int(parts[-3]), "last": int(parts[-2])}
-            except ValueError:
-                continue
-        log(f"IGRA2 station list: {len(out)} Taiwan entries: "
-            + "; ".join(f"{k} {v['name']} {v['first']}-{v['last']}" for k, v in sorted(out.items())))
-        if out:
-            return out
-    return {}
+# Taiwan's own soundings are not in any open archive for 2026: IGRA2 stops in 2023 for TAIBEI 58968 and HUALIAN
+# 59362, and NOAA's NWSTG GTS BUFR archive for October 2026 holds no Taiwan centre or station (probe, 2026-12-05).
+# So the stations within SONDE_MAX_KM of Taiwan that are in that archive stand in for them.
+NWSTG = "https://www.ncei.noaa.gov/data/nws-global-upper-air-bufr/archive/"
+HDR = re.compile(rb"([A-Z]{4}[0-9]{2}) ([A-Z]{4}) ([0-9]{6})")
+SONDE_MAX_KM = 500.0
+NEAR: dict[int, tuple[float, float]] = {}
+SONDE_CENTRES = {"BABJ", "RJTD", "VHHH", "RPMM", "BCGZ", "BCLZ", "RKSL"}
+NAMES = {47918: "石垣島 Ishigakijima", 59134: "廈門 Xiamen", 58847: "福州 Fuzhou", 59316: "汕頭 Shantou",
+         47936: "那霸 Naha", 45004: "香港 King's Park", 98223: "Laoag", 58665: "洪家 Hongjia", 47909: "名瀨 Naze"}
 
 
-def igra_listing() -> tuple[str | None, list[str]]:
-    for base in IGRA_DIRS:
-        try:
-            r = http_get(base)
-        except RuntimeError as exc:
-            log(str(exc))
-            continue
-        if r.status_code != 200:
-            log(f"IGRA2 listing {base}: HTTP {r.status_code}")
-            continue
-        names = sorted(set(re.findall(r'href="(TW[A-Z0-9]{9}[^"/]*\.zip)"', r.text)))
-        log(f"IGRA2 listing {base}: {len(names)} Taiwan files {names}")
-        if names:
-            return base, names
-    return None, []
+def split_gts(data: bytes):
+    """(bulletin header, BUFR message) pairs from a GTS file ('****nnn****' + 'TTAAii CCCC YYGGgg' + BUFR...7777)."""
+    i = 0
+    while True:
+        j = data.find(b"BUFR", i)
+        if j < 0 or j + 8 > len(data):
+            return
+        length = int.from_bytes(data[j + 4:j + 7], "big")
+        if data[j + 7] in (2, 3, 4) and 30 < length < 20_000_000 and data[j + length - 4:j + length] == b"7777":
+            m = None
+            for m in HDR.finditer(data, max(0, j - 90), j):
+                pass
+            yield (m.group(0).decode() if m else ""), data[j:j + length]
+            i = j + length
+        else:
+            i = j + 4
 
 
-def _num(s: str) -> int | None:
-    s = s.strip()
-    if not s:
-        return None
+def _vals(h, key: str) -> list:
+    import eccodes
     try:
-        v = int(s)
-    except ValueError:
+        return list(eccodes.codes_get_array(h, key))
+    except Exception:                                         # noqa: BLE001
+        return []
+
+
+def _ok(v) -> bool:
+    return v is not None and abs(float(v)) < 1e90 and float(v) != 2147483647
+
+
+def temp_profiles(msg: bytes, near: dict, st: Counter) -> list[dict]:
+    """Soundings of the wanted stations in one BUFR TEMP message (uncompressed or compressed, any subset count)."""
+    import eccodes
+    h = eccodes.codes_new_from_message(msg)
+    try:
+        if eccodes.codes_get(h, "dataCategory") != 2:
+            return []
+        eccodes.codes_set(h, "unpack", 1)
+        nsub = int(eccodes.codes_get(h, "numberOfSubsets"))
+        comp = int(eccodes.codes_get(h, "compressedData"))
+        blk, stn = _vals(h, "blockNumber"), _vals(h, "stationNumber")
+        if not blk or not stn:
+            return []
+        if len(blk) == 1 and nsub > 1:
+            blk, stn = blk * nsub, stn * nsub
+        want = []
+        for k in range(min(nsub, len(blk), len(stn))):
+            if _ok(blk[k]) and _ok(stn[k]) and int(blk[k]) * 1000 + int(stn[k]) in near:
+                want.append((k, int(blk[k]) * 1000 + int(stn[k])))
+        if not want:
+            return []
+        out = []
+        if comp == 0 or nsub == 1:
+            for k, wmo in want:
+                pre = f"/subsetNumber={k + 1}/" if nsub > 1 else ""
+                cols = {c: _vals(h, pre + c) for c in ("pressure", "airTemperature", "dewpointTemperature",
+                                                      "nonCoordinateGeopotentialHeight")}
+                head = {c: (_vals(h, pre + c) or [None])[0] for c in ("year", "month", "day", "hour", "minute",
+                                                                       "latitude", "longitude")}
+                out.append(_assemble(wmo, head, cols, st))
+        else:
+            names = []
+            it = eccodes.codes_bufr_keys_iterator_new(h)
+            while eccodes.codes_bufr_keys_iterator_next(it):
+                names.append(eccodes.codes_bufr_keys_iterator_get_name(it))
+            eccodes.codes_bufr_keys_iterator_delete(it)
+            n_occ = sum(1 for n in names if re.fullmatch(r"#\d+#pressure", n))
+            per = {c: [] for c in ("pressure", "airTemperature", "dewpointTemperature",
+                                   "nonCoordinateGeopotentialHeight")}
+            for c in per:
+                for i in range(1, n_occ + 1):
+                    v = _vals(h, f"#{i}#{c}")
+                    per[c].append(v * nsub if len(v) == 1 else v)
+            for k, wmo in want:
+                cols = {c: [occ[k] if k < len(occ) else None for occ in per[c]] for c in per}
+                head = {}
+                for c in ("year", "month", "day", "hour", "minute", "latitude", "longitude"):
+                    v = _vals(h, c)
+                    head[c] = (v[k] if k < len(v) else v[0]) if v else None
+                out.append(_assemble(wmo, head, cols, st))
+        return [o for o in out if o]
+    finally:
+        eccodes.codes_release(h)
+
+
+def _assemble(wmo: int, head: dict, cols: dict, st: Counter) -> dict | None:
+    try:
+        launch = datetime(int(head["year"]), int(head["month"]), int(head["day"]), int(head["hour"]),
+                          int(head["minute"]) if _ok(head.get("minute")) else 0, tzinfo=UTC)
+    except (TypeError, ValueError):
+        st["sonde_no_time"] += 1
         return None
-    return None if v <= -8888 else v          # -9999 missing, -8888 removed by quality assurance
+    base = launch.replace(hour=0 if launch.hour < 12 else 12, minute=0)
+    nominal = min((base, base + timedelta(hours=12)), key=lambda c: abs((c - launch).total_seconds()))
+    if abs((nominal - launch).total_seconds()) > 3 * H:
+        st["sonde_off_synoptic"] += 1
+        return None
+    P, T, D, Z = (cols.get(c) or [] for c in ("pressure", "airTemperature", "dewpointTemperature",
+                                                "nonCoordinateGeopotentialHeight"))
+    levels = []
+    for i, p in enumerate(P):
+        if not _ok(p) or p <= 0:
+            continue
+        t = T[i] if i < len(T) and _ok(T[i]) else None
+        d = D[i] if i < len(D) and _ok(D[i]) else None
+        z = Z[i] if i < len(Z) and _ok(Z[i]) else None
+        levels.append({"p": float(p) / 100.0, "t": None if t is None else float(t) - 273.15,
+                       "td": None if d is None else float(d) - 273.15, "z": None if z is None else float(z)})
+    return {"wmo": wmo, "time": nominal, "launch": launch, "levels": levels,
+            "lat": float(head["latitude"]) if _ok(head.get("latitude")) else None,
+            "lon": float(head["longitude"]) if _ok(head.get("longitude")) else None}
 
 
-def parse_igra(text: str, t0: datetime, t1: datetime) -> tuple[list[dict], dict]:
-    """IGRA v2 sounding format (igra2-data-format.txt): header '#' records, then fixed-width level records."""
-    snds: list[dict] = []
-    cur = None
-    n_lines = n_plausible = 0
-    for line in text.splitlines():
-        if not line.strip():
+def nwstg_month_url(year: int, month: int) -> str | None:
+    r = http_get(NWSTG)
+    names = sorted(set(re.findall(rf'href="(Upperair-BUFR_d{year}{month:02d}_c\d{{8}}\.tar\.gz)"', r.text)))
+    return NWSTG + names[-1] if names else None
+
+
+def load_sondes(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]:
+    """All soundings in [t0, t1] from NWSTG monthly BUFR tarballs for stations within SONDE_MAX_KM of Taiwan."""
+    import eccodes
+    st: Counter = Counter()
+    raw: dict[tuple[int, datetime], dict] = {}
+    pos: dict[int, tuple[float, float]] = {}
+    months = sorted({(t0.year, t0.month), (t1.year, t1.month)})
+    t_start = time.time()
+    for y, mth in months:
+        url = nwstg_month_url(y, mth)
+        if not url:
+            error(f"NWSTG: no archive for {y}-{mth:02d} yet")
             continue
-        if line.startswith("#"):
-            cur = None
-            try:
-                y, mo, d, hh = int(line[13:17]), int(line[18:20]), int(line[21:23]), int(line[24:26])
-                ts = datetime(y, mo, d, hh, tzinfo=UTC)
-            except ValueError:
-                continue
-            if hh not in (0, 12) or not t0 <= ts <= t1:
-                continue
-            lat, lon = _num(line[55:62]), _num(line[63:71])
-            cur = {"id": line[1:12].strip(), "time": ts, "reltime": line[27:31].strip(),
-                   "lat": None if lat is None else lat / 1e4, "lon": None if lon is None else lon / 1e4,
-                   "levels": []}
-            snds.append(cur)
+        info.setdefault("sonde_archives", []).append(url.rsplit("/", 1)[1])
+        r = http_get(url, stream=True, timeout=(30, 900))
+        r.raw.decode_content = False
+        src = Counting(r.raw)
+        with tarfile.open(fileobj=src, mode="r|gz") as tf:
+            for m in tf:
+                if not m.isfile():
+                    continue
+                data = tf.extractfile(m).read()
+                st["members"] += 1
+                for hdr, msg in split_gts(data):
+                    st["messages"] += 1
+                    parts = hdr.split()
+                    if len(parts) == 3 and (parts[1] not in SONDE_CENTRES or not parts[0].startswith("IU")):
+                        continue
+                    st["decoded"] += 1
+                    try:
+                        profs = temp_profiles(msg, NEAR, st)
+                    except Exception as exc:                  # noqa: BLE001
+                        st["decode_error"] += 1
+                        if st["decode_error"] <= 3:
+                            log(f"BUFR decode error in {m.name} {hdr}: {exc!r}")
+                        continue
+                    for p in profs:
+                        if not t0 <= p["time"] <= t1:
+                            continue
+                        if p["lat"] is not None:
+                            pos[p["wmo"]] = (p["lat"], p["lon"])
+                        key = (p["wmo"], p["time"])
+                        st["profiles"] += 1
+                        cur = raw.setdefault(key, {"wmo": p["wmo"], "time": p["time"], "launch": p["launch"],
+                                                   "by_p": {}, "parts": 0})
+                        cur["parts"] += 1
+                        for L in p["levels"]:
+                            k = round(L["p"], 1)
+                            old = cur["by_p"].get(k)
+                            if old is None:
+                                cur["by_p"][k] = dict(L)
+                            else:
+                                for f in ("t", "td", "z"):
+                                    if old[f] is None and L[f] is not None:
+                                        old[f] = L[f]
+        st["bytes"] += src.n
+        r.close()
+    info["sonde_counts"] = dict(st)
+    log(f"NWSTG: {st['members']} files, {st['messages']} messages, {st['decoded']} decoded, "
+        f"{st['profiles']} station profiles in window, {st['bytes'] / 1e9:.2f} GB, {time.time() - t_start:.0f} s")
+    sondes: dict[str, list[dict]] = defaultdict(list)
+    for (wmo, ts), cur in sorted(raw.items(), key=lambda kv: kv[0][1]):
+        levels = sorted(cur["by_p"].values(), key=lambda L: -L["p"])
+        for L in levels:
+            if L["t"] is not None and L["td"] is not None and L["td"] > L["t"]:
+                L["td"] = L["t"]
+            L["rh"] = rh_from_td(L["t"], L["td"]) if L["t"] is not None and L["td"] is not None else None
+            L["sfc"] = False
+        if sum(1 for L in levels if L["t"] is not None) < 5:
             continue
-        if cur is None:
-            continue
-        line = line.ljust(51)
-        p = _num(line[9:15])
-        if p is None or p <= 0:
-            continue                                         # height-only (wind) levels have no pressure
-        n_lines += 1
-        z, t, rh, dpd = _num(line[16:21]), _num(line[22:27]), _num(line[28:33]), _num(line[34:39])
-        lev = {"p": p / 100.0, "z": None if z is None else float(z), "t": None if t is None else t / 10.0,
-               "rh": None if rh is None else rh / 10.0, "dpd": None if dpd is None else dpd / 10.0,
-               "sfc": line[1] == "1"}
-        if 1.0 <= lev["p"] <= 1100.0 and (lev["t"] is None or -100.0 <= lev["t"] <= 50.0):
-            n_plausible += 1
-        cur["levels"].append(lev)
-    out = []
-    for s in snds:
-        merged: dict[float, dict] = {}
-        for L in s["levels"]:
-            t, dpd, rh = L["t"], L["dpd"], L["rh"]
-            L["td"] = t - dpd if t is not None and dpd is not None else None
-            if L["td"] is None and t is not None and rh is not None and rh > 0:
-                L["td"] = td_from_rh(t, rh)
-            if t is not None and L["td"] is not None:
-                L["rh"] = rh_from_td(t, L["td"])
-            key = round(L["p"], 2)
-            if key in merged:
-                old = merged[key]
-                for k in ("z", "t", "td", "rh"):
-                    if old[k] is None and L[k] is not None:
-                        old[k] = L[k]
-                old["sfc"] = old["sfc"] or L["sfc"]
-            else:
-                merged[key] = L
-        levels = sorted(merged.values(), key=lambda L: -L["p"])
-        if sum(1 for L in levels if L["t"] is not None) >= 5:
-            s["levels"] = levels
-            s["psfc"] = next((L["p"] for L in levels if L["sfc"]), None)
-            out.append(s)
-    return out, {"data_lines": n_lines, "plausible": n_plausible}
+        levels[0]["sfc"] = True
+        sondes[str(wmo)].append({"id": str(wmo), "time": ts, "levels": levels, "psfc": levels[0]["p"],
+                                 "parts": cur["parts"], "n_levels": len(levels)})
+    meta = {}
+    for sid, snds in sondes.items():
+        la, lo = pos.get(int(sid), NEAR[int(sid)])
+        meta[sid] = {"id": sid, "name": NAMES.get(int(sid), ""), "lat": la, "lon": lo,
+                     "km_from_taiwan": round(dist_km(TW_CENTER, (la, lo))), "n": len(snds),
+                     "median_levels": int(np.median([s["n_levels"] for s in snds])),
+                     "first": snds[0]["time"].isoformat(), "last": snds[-1]["time"].isoformat()}
+        ex = snds[len(snds) // 2]
+        show = [L for L in ex["levels"] if round(L["p"]) in (1000, 925, 850, 700, 500)]
+        log(f"  {sid} {meta[sid]['name']} {meta[sid]['km_from_taiwan']} km: {len(snds)} soundings, median "
+            f"{meta[sid]['median_levels']} levels; {ex['time']:%m-%d %HZ}: " + ", ".join(
+                f"{L['p']:.0f}hPa z={L['z']} T={None if L['t'] is None else round(L['t'], 1)} "
+                f"Td={None if L['td'] is None else round(L['td'], 1)}" for L in show))
+    return dict(sondes), meta
 
 
 def interp_logp(levels: list[dict], key: str, p: float, max_gap: float = 0.2) -> float | None:
@@ -297,52 +390,11 @@ def sonde_at(s: dict, p: float) -> dict | None:
     return {"t": t, "td": td, "rh": None if td is None else rh_from_td(t, td), "z": z}
 
 
-def load_sondes(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]:
-    stations = igra_station_list()
-    base, files = igra_listing()
-    info["igra_dir"] = base
-    sondes: dict[str, list[dict]] = {}
-    meta: dict[str, dict] = {}
-    for fname in files:
-        sid = fname[:11]
-        try:
-            r = http_get(base + fname, timeout=(20, 300))
-            if r.status_code != 200:
-                error(f"IGRA2 {fname}: HTTP {r.status_code}")
-                continue
-            zf = zipfile.ZipFile(io.BytesIO(r.content))
-            text = zf.read(zf.namelist()[0]).decode("ascii", "replace")
-        except Exception as exc:                              # noqa: BLE001 - record and keep going
-            error(f"IGRA2 {fname}: {exc!r}")
-            continue
-        snds, chk = parse_igra(text, t0, t1)
-        last_any = max((ln[13:26] for ln in text.splitlines() if ln.startswith("#")), default="")
-        ok_share = chk["plausible"] / chk["data_lines"] if chk["data_lines"] else 1.0
-        log(f"IGRA2 {fname}: {len(r.content) / 1e6:.1f} MB, last header {last_any!r}, "
-            f"{len(snds)} soundings at 00/12Z in window, plausible level share {ok_share:.3f}")
-        if chk["data_lines"] and ok_share < 0.95:
-            error(f"IGRA2 {fname}: only {ok_share:.1%} plausible levels, parser layout suspect; skipped")
-            continue
-        if snds:
-            sondes[sid] = snds
-            st = stations.get(sid, {})
-            lat = st.get("lat") if st.get("lat") not in (None, -98.8888) else snds[-1]["lat"]
-            lon = st.get("lon") if st.get("lon") not in (None, -998.8888) else snds[-1]["lon"]
-            meta[sid] = {"id": sid, "name": st.get("name", ""), "lat": lat, "lon": lon, "elev": st.get("elev"),
-                         "n": len(snds), "first": snds[0]["time"].isoformat(), "last": snds[-1]["time"].isoformat()}
-            ex = snds[-1]
-            show = [L for L in ex["levels"] if round(L["p"]) in (1000, 925, 850, 700, 500)]
-            log(f"  example {sid} {ex['time']:%Y-%m-%d %HZ}: " + ", ".join(
-                f"{L['p']:.0f}hPa z={L['z']} T={L['t']} Td={None if L['td'] is None else round(L['td'], 1)}"
-                for L in show))
-    return sondes, meta
+# ------------------------------------------------------------------------------------------------ COSMIC-2 RO
 
-
-# ------------------------------------------------------------------------------------------------ COSMIC-2 wetPf2
-
-C2_URL = "https://data.cosmic.ucar.edu/gnss-ro/cosmic2/nrt/level2/{y}/{doy:03d}/wetPf2_nrt_{y}_{doy:03d}.tar.gz"
-GPS_EPOCH = datetime(1980, 1, 6, tzinfo=UTC)
-STAMP = re.compile(r"(\d{4})\.(\d{3})\.(\d{2})\.(\d{2})")
+C2_DIR = "https://data.cosmic.ucar.edu/gnss-ro/cosmic2/nrt/level2/{y}/{doy:03d}/"
+OCC_ID = re.compile(r"(C2E\d\.\d{4}\.\d{3}\.\d{2}\.\d{2}\.[A-Z]\d{2})")
+MISSING = 1e90
 
 
 class Counting:
@@ -363,6 +415,17 @@ def _gattr(ds, name):
         return None
 
 
+def _gfloat(ds, name):
+    """CDAAC 1D-Var files keep numbers as text such as '24.321, Nominal latitude (degrees North)'."""
+    v = _gattr(ds, name)
+    if v is None:
+        return None
+    try:
+        return float(str(v).split(",")[0])
+    except ValueError:
+        return None
+
+
 def _arr(ds, name):
     if name not in ds.variables:
         return None
@@ -372,9 +435,8 @@ def _arr(ds, name):
 
 
 def read_wetpf2(ds, member: str, st: Counter) -> dict | None:
-    try:
-        lat, lon = float(_gattr(ds, "lat")), float(_gattr(ds, "lon"))
-    except (TypeError, ValueError):
+    lat, lon = _gfloat(ds, "lat"), _gfloat(ds, "lon")
+    if lat is None or lon is None:
         st["no_location"] += 1
         return None
     if lon > 180:
@@ -387,29 +449,25 @@ def read_wetpf2(ds, member: str, st: Counter) -> dict | None:
     if bad is not None and str(bad).strip() not in ("0", "0.0"):
         st["bad"] += 1
         return None
-    t = None
-    start = _gattr(ds, "start_time")
-    if start is not None:
-        try:
-            t = GPS_EPOCH + timedelta(seconds=float(start) - 18)    # GPS - UTC = 18 s since 2017
-        except (TypeError, ValueError, OverflowError):
-            t = None
-    if t is None:
-        m = STAMP.search(member) or STAMP.search(str(_gattr(ds, "fileStamp") or ""))
-        if m:
-            y, doy, hh, mm = map(int, m.groups())
-            t = datetime(y, 1, 1, tzinfo=UTC) + timedelta(days=doy - 1, hours=hh, minutes=mm)
-    if t is None:
-        st["no_time"] += 1
+    m = OCC_ID.search(member) or OCC_ID.search(str(_gattr(ds, "fileStamp") or ""))
+    if not m:
+        st["no_id"] += 1
         return None
-    z, nobs = _arr(ds, "MSL_alt"), _arr(ds, "Ref_obs")
-    if z is None or nobs is None:
+    t = None
+    d = str(_gattr(ds, "date") or "")
+    try:
+        t = datetime.strptime(d[:19], "%Y-%m-%d_%H:%M:%S").replace(tzinfo=UTC)
+    except ValueError:
+        y, doy, hh, mm = (int(x) for x in m.group(1).split(".")[1:5])
+        t = datetime(y, 1, 1, tzinfo=UTC) + timedelta(days=doy - 1, hours=hh, minutes=mm)
+    z = _arr(ds, "MSL_alt")
+    pres, temp, vp, ref = _arr(ds, "Pres"), _arr(ds, "Temp"), _arr(ds, "Vp"), _arr(ds, "ref")
+    plat, plon = _arr(ds, "lat"), _arr(ds, "lon")
+    if z is None or pres is None or temp is None:
         st["no_vars"] += 1
         return None
-    pres, temp, vp = _arr(ds, "Pres"), _arr(ds, "Temp"), _arr(ds, "Vp")
-    plat, plon = _arr(ds, "Lat"), _arr(ds, "Lon")
     sel = np.isfinite(z) & (z >= -0.5) & (z <= 12.0)
-    good = sel & np.isfinite(nobs) & (nobs > 0)
+    good = sel & np.isfinite(temp) & np.isfinite(pres)
     if good.sum() < 10:
         st["too_short"] += 1
         return None
@@ -424,49 +482,96 @@ def read_wetpf2(ds, member: str, st: Counter) -> dict | None:
     def cut(a):
         return a[sel] if a is not None and len(a) == len(z) else np.full(int(sel.sum()), np.nan)
 
+    fgs = str(_gattr(ds, "fgsPrf") or "")
     st["kept"] += 1
-    return {"id": os.path.basename(member), "time": t, "lat": mlat, "lon": mlon, "plat": lat, "plon": lon,
-            "z": z[sel], "n_obs": nobs[sel], "p": cut(pres), "t": cut(temp), "vp": cut(vp),
-            "lowest_km": float(np.min(z[good])), "anc": str(_gattr(ds, "ancMet_type") or "").strip()}
+    return {"id": m.group(1), "time": t, "lat": mlat, "lon": mlon, "plat": lat, "plon": lon,
+            "z": z[sel], "p": cut(pres), "t": cut(temp), "vp": cut(vp), "ref": cut(ref),
+            "lowest_km": float(np.min(z[good])), "terrain_km": _gfloat(ds, "terrain_height"),
+            "anc": {"echPrf": "ECMWF", "avnPrf": "GFS"}.get(fgs[:6], fgs[:6] or "?"),
+            "n_obs_z": None, "n_obs": None}
 
 
-def ro_day(day: date, st: Counter) -> list[dict]:
-    import netCDF4
-    url = C2_URL.format(y=day.year, doy=day.timetuple().tm_yday)
+def _stream_tar(url: str, st: Counter, key: str):
     r = http_get(url, stream=True, timeout=(30, 600))
     if r.status_code != 200:
         r.close()
         raise RuntimeError(f"HTTP {r.status_code} for {url}")
     r.raw.decode_content = False
     src = Counting(r.raw)
-    out = []
     try:
         with tarfile.open(fileobj=src, mode="r|gz") as tf:
             for m in tf:
-                if not m.isfile() or "wetPf2" not in os.path.basename(m.name):
-                    continue
-                st["members"] += 1
-                f = tf.extractfile(m)
-                if f is None:
-                    continue
-                blob = f.read()
-                try:
-                    ds = netCDF4.Dataset("wetPf2", mode="r", memory=blob)
-                except Exception as exc:                      # noqa: BLE001
-                    st["open_error"] += 1
-                    if st["open_error"] <= 3:
-                        log(f"cannot open {m.name}: {exc!r}")
-                    continue
-                try:
-                    prof = read_wetpf2(ds, m.name, st)
-                finally:
-                    ds.close()
-                if prof:
-                    out.append(prof)
+                if m.isfile():
+                    f = tf.extractfile(m)
+                    if f is not None:
+                        yield m.name, f
     finally:
         r.close()
-        st["bytes"] += src.n
-    return out
+        st[key] += src.n
+
+
+def ro_day(day: date, st: Counter) -> list[dict]:
+    import netCDF4
+    base = C2_DIR.format(y=day.year, doy=day.timetuple().tm_yday)
+    tag = f"{day.year}_{day.timetuple().tm_yday:03d}"
+    out: dict[str, dict] = {}
+    for name, f in _stream_tar(f"{base}wetPf2_nrt_{tag}.tar.gz", st, "bytes_wetPf2"):
+        if "wetPf2" not in os.path.basename(name):
+            continue
+        st["members"] += 1
+        blob = f.read()
+        try:
+            ds = netCDF4.Dataset("wetPf2", mode="r", memory=blob)
+        except Exception as exc:                              # noqa: BLE001
+            st["open_error"] += 1
+            if st["open_error"] <= 3:
+                log(f"cannot open {name} ({len(blob)} bytes, {blob[:4]!r}): {exc!r}")
+            continue
+        try:
+            prof = read_wetpf2(ds, name, st)
+        finally:
+            ds.close()
+        if prof:
+            out[prof["id"]] = prof
+    if not out:
+        return []
+    # observed refractivity (Abel inversion, as sent to weather centres in BUFR), only for the profiles kept above
+    for name, f in _stream_tar(f"{base}bfrPrf_nrt_{tag}.tar.gz", st, "bytes_bfrPrf"):
+        m = OCC_ID.search(os.path.basename(name))
+        if not m or m.group(1) not in out:
+            continue
+        try:
+            z, n = read_bfrprf(f.read())
+        except Exception as exc:                              # noqa: BLE001
+            st["bufr_error"] += 1
+            if st["bufr_error"] <= 3:
+                log(f"cannot decode {name}: {exc!r}")
+            continue
+        if len(z) >= 10:
+            out[m.group(1)]["n_obs_z"], out[m.group(1)]["n_obs"] = z, n
+            st["with_bufr_N"] += 1
+    return list(out.values())
+
+
+def read_bfrprf(blob: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """Heights (km) and refractivity (N) from a CDAAC radio-occultation BUFR message (WMO template 3 10 026):
+    'height' has one value per level and 'atmosphericRefractivity' two (value, then its error)."""
+    import eccodes
+    j = blob.find(b"BUFR")
+    h = eccodes.codes_new_from_message(blob[j:])
+    try:
+        eccodes.codes_set(h, "unpack", 1)
+        hz = np.asarray(eccodes.codes_get_array(h, "height"), dtype=float)
+        rn = np.asarray(eccodes.codes_get_array(h, "atmosphericRefractivity"), dtype=float)
+    finally:
+        eccodes.codes_release(h)
+    if len(rn) != 2 * len(hz):
+        raise ValueError(f"{len(hz)} heights but {len(rn)} refractivity values")
+    n = rn[0::2]
+    ok = (np.abs(hz) < 1e6) & (hz > -1000) & (np.abs(n) < MISSING) & (n > 0)
+    z, n = hz[ok] / 1000.0, n[ok]
+    k = np.argsort(z)
+    return z[k], n[k]
 
 
 def dist_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -494,8 +599,9 @@ def load_ro(days: list[date], max_ro: int, info: dict) -> list[dict]:
                 continue
             profiles.extend(got)
             ok_days.append(day.isoformat())
-            log(f"COSMIC-2 {day}: {len(got)} profiles kept in box ({time.time() - t_start:.0f} s, "
-                f"{st['bytes'] / 1e9:.2f} GB so far, {st['members']} members so far)")
+            log(f"COSMIC-2 {day}: {len(got)} profiles in box ({time.time() - t_start:.0f} s, "
+                f"{(st['bytes_wetPf2'] + st['bytes_bfrPrf']) / 1e9:.2f} GB so far, {st['members']} members, "
+                f"{st['with_bufr_N']} with BUFR refractivity so far)")
             break
     info["ro_days_ok"] = ok_days
     info["ro_counts"] = dict(st)
@@ -507,18 +613,39 @@ def load_ro(days: list[date], max_ro: int, info: dict) -> list[dict]:
     info["ro_anc"] = dict(Counter(p["anc"] for p in chosen))
     log(f"COSMIC-2: {len(profiles)} good profiles in box, using the {len(chosen)} nearest to Taiwan; "
         f"background (ancMet_type) {info['ro_anc']}")
+    # is wetPf2 'ref' the analysis (consistent with its own T, P, e) or the observation? and how far from BUFR N?
+    d_self, d_bufr = [], []
+    for p in chosen:
+        ok = np.isfinite(p["ref"]) & np.isfinite(p["t"]) & np.isfinite(p["p"]) & np.isfinite(p["vp"]) & (p["z"] < 10)
+        if ok.any():
+            tk = p["t"][ok] + 273.15
+            calc = 77.6 * p["p"][ok] / tk + 3.73e5 * p["vp"][ok] / tk ** 2
+            d_self.append(float(np.median(np.abs(calc - p["ref"][ok]) / p["ref"][ok] * 100)))
+        if p["n_obs"] is not None:
+            for zk, rv in zip(p["z"][ok], p["ref"][ok]):
+                nb = ro_n_at(p, float(zk))
+                if nb is not None and zk < 10:
+                    d_bufr.append((rv - nb) / nb * 100)
+    info["ro_ref_vs_own_TPe_median_abs_pct"] = r3(np.median(d_self)) if d_self else None
+    info["ro_ref_minus_bufrN_pct"] = {"median": r3(np.median(d_bufr)), "p90_abs": r3(np.percentile(np.abs(d_bufr), 90)),
+                                      "n": len(d_bufr)} if d_bufr else None
+    info["ro_with_bufr_N"] = sum(1 for p in chosen if p["n_obs"] is not None)
+    log(f"  wetPf2 ref vs its own T/P/e: median |diff| {info['ro_ref_vs_own_TPe_median_abs_pct']} %; "
+        f"wetPf2 ref minus BUFR N: {info['ro_ref_minus_bufrN_pct']}")
     if chosen:
         ex = chosen[0]
         k = np.argsort(ex["z"])
-        sample = [(round(float(ex["z"][i]), 2), round(float(ex["n_obs"][i]), 1), round(float(ex["t"][i]), 1))
-                  for i in k[:: max(1, len(k) // 6)]]
+        sample = [(round(float(ex["z"][i]), 2), round(float(ex["p"][i]), 1), round(float(ex["t"][i]), 1),
+                   ro_n_at(ex, float(ex["z"][i]))) for i in k[:: max(1, len(k) // 6)]]
         log(f"  example {ex['id']} {ex['time']:%Y-%m-%d %H:%M} ({ex['lat']:.2f},{ex['lon']:.2f}) "
-            f"lowest {ex['lowest_km']:.2f} km; (z km, N_obs, T C): {sample}")
+            f"lowest {ex['lowest_km']:.2f} km, background {ex['anc']}; (z km, P, T, N_bufr): {sample}")
     return chosen
 
 
 def ro_n_at(prof: dict, zkm: float) -> float | None:
-    z, n = prof["z"], prof["n_obs"]
+    if prof.get("n_obs") is None:
+        return None
+    z, n = prof["n_obs_z"], prof["n_obs"]
     ok = np.isfinite(z) & np.isfinite(n) & (n > 0)
     z, n = z[ok], n[ok]
     if len(z) < 2:
@@ -531,7 +658,7 @@ def ro_n_at(prof: dict, zkm: float) -> float | None:
     if j == 0:
         return float(n[0])
     z0, z1 = z[j - 1], z[j]
-    if z1 - z0 > 0.5:
+    if z1 - z0 > 0.6:
         return None
     f = 0.0 if z1 == z0 else (zkm - z0) / (z1 - z0)
     return float(math.exp(math.log(n[j - 1]) + f * (math.log(n[j]) - math.log(n[j - 1]))))
@@ -965,6 +1092,10 @@ def score_ro(ro: list[dict], ro_out: dict) -> tuple[dict, list[dict]]:
                  "lowest_km_quantiles": [round(float(q), 2) for q in np.percentile([p["lowest_km"] for p in ro],
                                                                                    [10, 25, 50, 75, 90])]
                  if ro else None,
+                 "lowest_bufr_km_quantiles": [round(float(q), 2) for q in np.percentile(
+                     [float(p["n_obs_z"][0]) for p in ro if p["n_obs"] is not None], [10, 25, 50, 75, 90])]
+                 if any(p["n_obs"] is not None for p in ro) else None,
+                 "background": dict(Counter(p["anc"] for p in ro)),
                  "lead_hours": dict(Counter(p.get("lead") for p in ro))}
     # refractivity: background-independent observation
     by: dict = defaultdict(dict)
@@ -1088,7 +1219,7 @@ def step_summary(summary: dict, t_start: float) -> None:
     info = summary["sources"]
     ok, bad = [], []
     if so.get("stations"):
-        ok.append(f"探空：{len(so['stations'])} 站、{sum(s['n'] for s in so['stations'].values())} 次（IGRA2）")
+        ok.append(f"探空：{len(so['stations'])} 站、{sum(s['n'] for s in so['stations'].values())} 次（NOAA NWSTG GTS BUFR，台灣周邊 500 km 內測站）")
     else:
         bad.append("探空：沒有取得資料")
     if info.get("ro_days_ok") is not None:
@@ -1104,7 +1235,7 @@ def step_summary(summary: dict, t_start: float) -> None:
         "**成功**：" + "；".join(ok), "",
         "**失敗**：" + ("；".join(bad) if bad else "無"), "",
         f"**消耗的額度**：Open-Meteo {used:.0f} 次加權呼叫（{om['requests']} 次請求）；"
-        f"COSMIC-2 下載 {info.get('ro_counts', {}).get('bytes', 0) / 1e9:.2f} GB；耗時 {(time.time() - t_start) / 60:.0f} 分鐘", "",
+        f"COSMIC-2 下載 {(info.get('ro_counts', {}).get('bytes_wetPf2', 0) + info.get('ro_counts', {}).get('bytes_bfrPrf', 0)) / 1e9:.2f} GB；耗時 {(time.time() - t_start) / 60:.0f} 分鐘", "",
         f"**預計剩下的額度**：此 runner IP 今日約 {10000 - used:.0f} 次（Open-Meteo 免費上限每日 10,000；"
         "與正式系統自訂的每日 8,000 分開計算）", "",
     ]
@@ -1124,6 +1255,7 @@ def main() -> int:
     args = ap.parse_args()
     t_start = time.time()
     os.makedirs(args.out, exist_ok=True)
+    NEAR.update({k: v for k, v in NEAR_ALL.items() if dist_km(TW_CENTER, v) <= SONDE_MAX_KM})
     LOGF = open(os.path.join(args.out, "run_log.txt"), "w", encoding="utf-8")
     LEDGER.cap = args.om_cap
     d0, d1 = date.fromisoformat(args.start), date.fromisoformat(args.end)
@@ -1136,7 +1268,7 @@ def main() -> int:
     try:
         sondes, meta = load_sondes(t0, t1, info)
     except Exception as exc:                                  # noqa: BLE001
-        error(f"IGRA2: {exc!r}")
+        error(f"radiosondes: {exc!r}")
     ro: list[dict] = []
     if not args.skip_ro:
         days = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
