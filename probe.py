@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Probe 2: Taiwan radiosondes inside NCEI's NWSTG monthly upper-air BUFR tarball (October 2026), and the layout of
-COSMIC-2 NRT bfrPrf (BUFR refractivity) files. Writes results/probe_log.txt."""
+"""Probe 3: are Taiwan radiosondes in NCEI's NWSTG upper-air BUFR archive (October 2026)? Counts GTS bulletin
+headers by originating centre for the whole month, decodes every message of 15 October, and decodes every bulletin
+from a Taiwan centre (CCCC starting with RC) or carrying a Taiwan WMO id. Writes results/probe_log.txt."""
 import argparse
 import os
 import re
 import tarfile
-import tempfile
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 
 import requests
 
@@ -18,7 +18,8 @@ os.makedirs(args.out, exist_ok=True)
 LOG = open(os.path.join(args.out, "probe_log.txt"), "w", encoding="utf-8")
 S = requests.Session()
 S.headers["User-Agent"] = "skyglow-tw sounding comparison (+https://github.com/rosh-shuin/skyglow-tw)"
-TW_BLOCKS = (46, 58, 59)
+HDR = re.compile(rb"([A-Z]{4}[0-9]{2}) ([A-Z]{4}) ([0-9]{6})")
+TW_IDS = {46692, 46699, 46734, 46741, 46750, 46780, 46810, 58968, 59362, 59158, 59553, 59554}
 
 
 def log(*a):
@@ -28,149 +29,113 @@ def log(*a):
     LOG.flush()
 
 
-def keys_of(h):
-    import eccodes
-    out = []
-    it = eccodes.codes_bufr_keys_iterator_new(h)
-    while eccodes.codes_bufr_keys_iterator_next(it):
-        out.append(eccodes.codes_bufr_keys_iterator_get_name(it))
-    eccodes.codes_bufr_keys_iterator_delete(it)
-    return out
+def split_messages(data: bytes):
+    i = 0
+    while True:
+        j = data.find(b"BUFR", i)
+        if j < 0 or j + 8 > len(data):
+            return
+        length = int.from_bytes(data[j + 4:j + 7], "big")
+        if data[j + 7] in (2, 3, 4) and 30 < length < 20_000_000 and data[j + length - 4:j + length] == b"7777":
+            m = None
+            for m in HDR.finditer(data, max(0, j - 90), j):
+                pass
+            yield (m.group(0).decode() if m else ""), data[j:j + length]
+            i = j + length
+        else:
+            i = j + 4
 
 
-def arr(h, k, n=12):
+def stations(msg: bytes):
     import eccodes
+    h = eccodes.codes_new_from_message(msg)
     try:
-        v = eccodes.codes_get_array(h, k)
-        return f"n={len(v)} {list(v[:n])}"
-    except Exception as exc:                                  # noqa: BLE001
-        return repr(exc)[:80]
-
-
-def decode_file(path, ids, shown, tw_seen):
-    import eccodes
-    n = 0
-    with open(path, "rb") as fh:
-        while True:
+        if eccodes.codes_get(h, "dataCategory") != 2:
+            return [], None
+        eccodes.codes_set(h, "unpack", 1)
+        try:
+            blk = eccodes.codes_get_array(h, "blockNumber")
+            stn = eccodes.codes_get_array(h, "stationNumber")
+        except Exception:                                     # noqa: BLE001
+            return [], None
+        ids = []
+        for b, s in zip(blk, stn):
             try:
-                h = eccodes.codes_bufr_new_from_file(fh)
-            except Exception as exc:                          # noqa: BLE001
-                log("  decode error", repr(exc)[:200])
-                break
-            if h is None:
-                break
-            n += 1
-            try:
+                ids.append(int(b) * 1000 + int(s))
+            except (TypeError, ValueError, OverflowError):
+                pass
+        info = None
+        if any(i in TW_IDS for i in ids):
+            vals = {}
+            for k in ("year", "month", "day", "hour", "minute", "latitude", "longitude",
+                      "heightOfStationGroundAboveMeanSeaLevel", "numberOfSubsets", "unexpandedDescriptors"):
                 try:
-                    cat = eccodes.codes_get(h, "dataCategory")
+                    v = eccodes.codes_get_array(h, k)
+                    vals[k] = [x.item() if hasattr(x, "item") else x for x in v[:6]]
                 except Exception:                             # noqa: BLE001
-                    cat = None
-                if cat != 2:
-                    continue
-                eccodes.codes_set(h, "unpack", 1)
+                    pass
+            for k in ("pressure", "nonCoordinateGeopotentialHeight", "airTemperature", "dewpointTemperature",
+                      "extendedVerticalSoundingSignificance", "timePeriod"):
                 try:
-                    blk = eccodes.codes_get_array(h, "blockNumber")
-                    stn = eccodes.codes_get_array(h, "stationNumber")
-                except Exception:                             # noqa: BLE001
-                    continue
-                for b, s in zip(blk, stn):
-                    try:
-                        wmo = int(b) * 1000 + int(s)
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                    ids[wmo] += 1
-                    if int(b) in TW_BLOCKS and (wmo // 100 in (466, 467, 468, 589, 593) or int(b) == 46):
-                        tw_seen[wmo] += 1
-                        if shown[0] < 3:
-                            shown[0] += 1
-                            ks = keys_of(h)
-                            log(f"  Taiwan-area message {wmo}: subsets {arr(h, 'numberOfSubsets', 3)}, "
-                                f"{len(ks)} keys; names {sorted({k.split('#')[-1] for k in ks})[:150]}")
-                            for k in ("year", "month", "day", "hour", "minute", "latitude", "longitude",
-                                      "heightOfStationGroundAboveMeanSeaLevel", "radiosondeType",
-                                      "unexpandedDescriptors"):
-                                log(f"   {k}: {arr(h, k, 6)}")
-                            for k in ("pressure", "nonCoordinateGeopotentialHeight", "airTemperature",
-                                      "dewpointTemperature", "relativeHumidity",
-                                      "extendedVerticalSoundingSignificance", "timePeriod",
-                                      "latitudeDisplacement"):
-                                log(f"   {k}: {arr(h, k, 14)}")
-            finally:
-                eccodes.codes_release(h)
-    return n
+                    v = eccodes.codes_get_array(h, k)
+                    vals[k] = f"n={len(v)} " + str([round(float(x), 2) for x in v[:12]])
+                except Exception as exc:                      # noqa: BLE001
+                    vals[k] = repr(exc)[:60]
+            info = vals
+        return ids, info
+    finally:
+        eccodes.codes_release(h)
 
 
-def probe_nwstg(max_members=400):
+def main():
     url = "https://www.ncei.noaa.gov/data/nws-global-upper-air-bufr/archive/Upperair-BUFR_d202610_c20261111.tar.gz"
     t = time.time()
     r = S.get(url, stream=True, timeout=(30, 900))
-    log("NWSTG", r.status_code, r.headers.get("Content-Length"))
     r.raw.decode_content = False
-    ids, tw_seen, shown = Counter(), Counter(), [0]
-    nmsg = nmem = 0
-    path = os.path.join(tempfile.gettempdir(), "m.bin")
+    cccc = Counter()
+    ttaa = Counter()
+    day_ids = Counter()
+    day_hdr = defaultdict(set)
+    tw_hits = []
+    nmem = nmsg = nerr = 0
     with tarfile.open(fileobj=r.raw, mode="r|gz") as tf:
         for m in tf:
             if not m.isfile():
                 continue
             nmem += 1
             data = tf.extractfile(m).read()
-            if nmem <= 2:
-                log(f" member {m.name} {len(data)} bytes; head {data[:120]!r}")
-                log(f"  ascii headers: {re.findall(rb'[A-Z]{4}[0-9]{2} [A-Z]{4} [0-9]{6}', data)[:15]}")
-            with open(path, "wb") as f:
-                f.write(data)
-            nmsg += decode_file(path, ids, shown, tw_seen)
-            if nmem >= max_members:
-                break
-    log(f"NWSTG: {nmem} members, {nmsg} messages, {len(ids)} stations in {time.time() - t:.0f} s; "
-        f"Taiwan-area {dict(tw_seen)}")
-    log(" block 46:", sorted(k for k in ids if 46000 <= k < 47000))
-    log(" 589xx/593xx:", sorted(k for k in ids if 58900 <= k < 59000 or 59300 <= k < 59400))
+            full = os.path.basename(m.name).startswith("20261015")
+            for hdr, msg in split_messages(data):
+                nmsg += 1
+                parts = hdr.split()
+                c = parts[1] if len(parts) == 3 else "?"
+                cccc[c] += 1
+                ttaa[parts[0][:4] if parts else "?"] += 1
+                if not (full or c.startswith("RC")):
+                    continue
+                try:
+                    ids, info = stations(msg)
+                except Exception:                             # noqa: BLE001
+                    nerr += 1
+                    continue
+                if full:
+                    for i in ids:
+                        day_ids[i] += 1
+                        day_hdr[i].add(hdr)
+                if info is not None:
+                    tw_hits.append((m.name, hdr, [i for i in ids if i in TW_IDS], info))
+                    if len(tw_hits) <= 4:
+                        log("TAIWAN", m.name, hdr, [i for i in ids if i in TW_IDS], info)
+            if nmem % 500 == 0:
+                log(f"... {nmem} members, {nmsg} messages, {time.time() - t:.0f} s")
+    log(f"done: {nmem} members, {nmsg} messages, {nerr} decode errors, {time.time() - t:.0f} s")
+    log("CCCC starting RC:", {k: v for k, v in cccc.items() if k.startswith("RC")})
+    log("top CCCC:", cccc.most_common(60))
+    log("TTAA:", ttaa.most_common(30))
+    log(f"15 Oct: {len(day_ids)} stations; blocks 46/58/59:",
+        {k: (v, sorted(day_hdr[k])[:3]) for k, v in sorted(day_ids.items()) if k // 1000 in (46, 58, 59)})
+    log(f"Taiwan hits in month: {len(tw_hits)}; by id:", Counter(i for h in tw_hits for i in h[2]))
+    log("Taiwan hit headers:", Counter(h[1].split()[1] if h[1] else "?" for h in tw_hits))
 
 
-def probe_bfrprf():
-    url = "https://data.cosmic.ucar.edu/gnss-ro/cosmic2/nrt/level2/2026/288/bfrPrf_nrt_2026_288.tar.gz"
-    r = S.get(url, stream=True, timeout=(30, 600))
-    log("bfrPrf", r.status_code, r.headers.get("Content-Length"))
-    if r.status_code != 200:
-        return
-    r.raw.decode_content = False
-    import eccodes
-    path = os.path.join(tempfile.gettempdir(), "b.bufr")
-    n = 0
-    with tarfile.open(fileobj=r.raw, mode="r|gz") as tf:
-        for m in tf:
-            if not m.isfile():
-                continue
-            n += 1
-            data = tf.extractfile(m).read()
-            if n <= 2:
-                log(f" member {m.name} {len(data)} bytes head {data[:40]!r}")
-                with open(path, "wb") as f:
-                    f.write(data)
-                with open(path, "rb") as fh:
-                    h = eccodes.codes_bufr_new_from_file(fh)
-                    if h is None:
-                        log("  no BUFR message")
-                        continue
-                    eccodes.codes_set(h, "unpack", 1)
-                    ks = keys_of(h)
-                    log(f"  {len(ks)} keys; names {sorted({k.split('#')[-1] for k in ks})}")
-                    for k in ("year", "month", "day", "hour", "minute", "second", "latitude", "longitude",
-                              "height", "atmosphericRefractivity", "geopotentialHeight", "nonCoordinatePressure",
-                              "airTemperature", "specificHumidity", "impactParameter", "bendingAngle",
-                              "percentConfidence", "satelliteIdentifier", "earthLocalRadiusOfCurvature"):
-                        log(f"   {k}: {arr(h, k, 10)}")
-                    for k in ("#1#atmosphericRefractivity", "#2#atmosphericRefractivity", "#1#height",
-                              "#1#latitude", "#2#latitude"):
-                        log(f"   {k}: {arr(h, k, 4)}")
-                    eccodes.codes_release(h)
-    log(f"bfrPrf members: {n}")
-
-
-for fn in (probe_bfrprf, probe_nwstg):
-    try:
-        fn()
-    except Exception as exc:                                  # noqa: BLE001
-        log(f"{fn.__name__} failed: {exc!r}")
+main()
