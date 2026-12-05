@@ -696,7 +696,9 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                 row[f"T{p}"] = None if v.get("t") is None else round(v["t"], 2)
                 row[f"Td{p}"] = None if v.get("td") is None else round(v["td"], 2)
             st[f"check_{row['check']}"] += 1
-            if st["charts"] <= 3:
+            st[f"shown_{sid}"] += 1
+            if st[f"shown_{sid}"] <= 2 or (row["check"] == "differs" and st["shown_differs"] < 12):
+                st["shown_differs"] += row["check"] == "differs"
                 log(f"  {sid} {ts:%m-%d %HZ}: surface T {dig.get('T_sfc')} Td {dig.get('Td_sfc')} at "
                     f"{dig.get('p_sfc_T')} hPa; " + ", ".join(
                         f"{p}: {None if v['t'] is None else round(v['t'], 1)}/"

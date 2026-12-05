@@ -34,12 +34,16 @@ jobs:
           rm -rf results
           python -I $(cat run_args.txt) --out results
       - name: Commit results
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
+          # results are regenerated whole each run: put them on the newest branch head instead of rebasing
+          cp -r results "$RUNNER_TEMP/results_new"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin "${GITHUB_REF_NAME}"
+          git checkout -q -f FETCH_HEAD
+          rm -rf results && cp -r "$RUNNER_TEMP/results_new" results
           git add -A results
           git diff --cached --quiet && exit 0
           git commit -q -m "results: run ${{ github.run_id }} ($(cat run_args.txt))"
-          git pull -q --rebase origin "${GITHUB_REF_NAME}" || true
           git push -q origin "HEAD:${GITHUB_REF_NAME}"
