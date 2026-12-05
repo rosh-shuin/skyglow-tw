@@ -709,7 +709,13 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                    "check": "no OCR"}
             lv = dig.get("levels") or {}
             if dig.get("ok"):
-                g = {p: lv.get(p) or {} for p in (850, 700, 500)}
+                # the check uses exactly what the scoring uses: readings with a half-width above 1 C are dropped
+                g = {p: dict(lv.get(p) or {}) for p in (850, 700, 500)}
+                for v in g.values():
+                    if (v.get("u_t") or 0) > 1.0:
+                        v["t"] = None
+                    if (v.get("u_td") or 0) > 1.0:
+                        v["td"] = None
                 if all(g[p].get("t") is not None for p in g) and g[850].get("td") is not None \
                         and g[700].get("td") is not None:
                     k = (g[850]["t"] - g[500]["t"]) + g[850]["td"] - (g[700]["t"] - g[700]["td"])
@@ -723,6 +729,8 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                 v = lv.get(p) or {}
                 row[f"T{p}"] = None if v.get("t") is None else round(v["t"], 2)
                 row[f"Td{p}"] = None if v.get("td") is None else round(v["td"], 2)
+                row[f"uT{p}"] = None if v.get("u_t") is None else round(v["u_t"], 2)
+                row[f"uTd{p}"] = None if v.get("u_td") is None else round(v["u_td"], 2)
             st[f"check_{row['check']}"] += 1
             st[f"shown_{sid}"] += 1
             if st[f"shown_{sid}"] <= 2 or (row["check"] == "differs" and st["shown_differs"] < 12):
