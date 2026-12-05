@@ -1,0 +1,13 @@
+12:20:01 window 2026-12-01 00Z – 2026-12-02 12Z
+12:20:02 IGRA2 station list: 19 Taiwan entries: TWM00046689 MAZU (=588490) 1973-1998; TWM00046697 TAOYUAN AB 1955-1984; TWM00046734 MAKUNG AB (=593450) 1954-2012; TWM00046736 CHINMEM/SHATOU(AFB) 1960-1999; TWM00046741 USAF-DS3-285 1998-1998; TWM00046743 TAINAN (TW-AFB) 1977-1993; TWM00046746 CHIAYI (TW-AFB) 1977-1994; TWM00046747 DONGGANG (=595530) 1957-1998; TWM00046750 PINGTUNG SOUTH(AFB) 1977-2012; TWM00046751 TAICHUNG (TW-AFB) 1978-1992; TWM00046757 HSINCHU CITY 2022-2022; TWM00046767 USAF-DS3-286 1975-1999; TWM00046780 LU-TAO 1986-2012; TWM00046810 DONGSHA (=597920) 1973-2012; TWM00046902 USAF-DS3-287 1973-1998; TWM00058968 TAIBEI 1957-2023; TWM00058974 PENGJIA YU 2023-2023; TWM00059362 HUALIAN 1973-2023; TWM00059559 467590 1954-1964
+12:20:02 IGRA2 listing https://www.ncei.noaa.gov/data/integrated-global-radiosonde-archive/access/data-y2d/: 0 Taiwan files []
+12:20:02 IGRA2 listing https://www.ncei.noaa.gov/pub/data/igra/data/data-y2d/: 0 Taiwan files []
+12:20:03 cannot open wetPf2_C2E1.2026.335.00.33.G06_0001.0001_nc: PermissionError(1, 'Operation not permitted')
+12:20:03 cannot open wetPf2_C2E1.2026.335.00.37.E10_0001.0001_nc: PermissionError(1, 'Operation not permitted')
+12:20:03 cannot open wetPf2_C2E1.2026.335.00.53.R08_0001.0001_nc: PermissionError(1, 'Operation not permitted')
+12:20:06 COSMIC-2 2026-12-01: 0 profiles kept in box (4 s, 0.17 GB so far, 5048 members so far)
+12:20:08 COSMIC-2 2026-12-02: 0 profiles kept in box (3 s, 0.32 GB so far, 9458 members so far)
+12:20:08 COSMIC-2: 0 good profiles in box, using the 0 nearest to Taiwan; background (ancMet_type) {}
+12:20:08 Open-Meteo plan: 0 runs, 0 stations, 0 RO profiles, models ['ecmwf_ifs025', 'ncep_gfs_seamless', 'dwd_icon_seamless']
+12:20:08 Open-Meteo: 0 requests, 0 weighted calls, 0 failed
+12:20:08 done in 0.1 min; 0 errors
