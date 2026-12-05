@@ -477,7 +477,7 @@ def _td_at_level(red: np.ndarray, t_path: dict, p: float) -> tuple[float | None,
             if a <= CH_LEFT + 1:
                 return None, None                             # runs into the left frame: too dry to read
             return ch_t((a + b) / 2, y), (b - a) / 2 / CH_CPX
-    near = [r for r in range(yr - 8, yr + 9) if _merged_runs(red[r])]
+    near = [r for r in range(max(CH_TOP, yr - 40), min(CH_BOTTOM, yr + 40) + 1) if _merged_runs(red[r])]
     t_here = _at_level(t_path, p)[0]
     if t_here is not None and near:
         below = [r for r in near if r > yr]
@@ -488,8 +488,10 @@ def _td_at_level(red: np.ndarray, t_path: dict, p: float) -> tuple[float | None,
             tb, ta = ch_t(xb, min(below)), ch_t(xa, max(above))
             tpb = _at_level(t_path, ch_p(min(below)))[0]
             tpa = _at_level(t_path, ch_p(max(above)))[0]
-            if tpb is not None and tpa is not None and abs(tb - tpb) <= 0.4 and abs(ta - tpa) <= 0.4:
+            if tpb is not None and tpa is not None and abs(tb - tpb) <= 0.5 and abs(ta - tpa) <= 0.5:
                 return t_here, 0.2                            # red hidden under the blue T curve: saturated
+            if min(below) - max(above) > 16:
+                return None, None
             f = (min(below) - y) / (min(below) - max(above))
             return tb + f * (ta - tb), abs(ta - tb) / 2
     return None, None
@@ -550,18 +552,16 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
     area = np.zeros(R.shape, dtype=bool)
     area[CH_TOP:CH_BOTTOM + 1, CH_LEFT:CH_RIGHT + 1] = True
     area[CH_BOX[1]:CH_BOX[3], CH_BOX[0]:CH_BOX[2]] = False
-    red = (R > 180) & (R - G > 80) & (R - B > 80) & area
-    blue = (B > 150) & (R < 130) & (G < 130) & area
-    # drop thin blue runs lying on a dry adiabat (theta every 10 C); the T curve survives except where it crosses one
-    for y in range(CH_TOP, CH_BOTTOM + 1):
-        runs = _row_runs(blue[y])
-        if not runs:
-            continue
-        p = ch_p(y)
-        adi = [ch_x((th + 273.15) * (p / 1000.0) ** 0.2857 - 273.15, y) for th in range(-60, 220, 10)]
-        for a, b in runs:
-            if b - a <= 2 and any(abs((a + b) / 2 - x) <= 1.6 for x in adi):
-                blue[y, a:b + 1] = False
+    # line cores only: T is drawn in pure (2, 2, 254) and Td in (255, 0, 0); dry adiabats and the CAPE/CIN hatching are
+    # lighter blues, so they drop out here. Isolated core-coloured pixels (where a thin line happens to hit the pure
+    # colour) are removed by requiring a neighbour in the row above or below.
+    red = (R >= 240) & (G <= 30) & (B <= 30) & area
+    blue = (R <= 5) & (G <= 5) & (B >= 245) & area
+    nb = np.zeros_like(blue)
+    for dx in (-1, 0, 1):
+        nb[1:, :] |= np.roll(blue, dx, axis=1)[:-1, :]
+        nb[:-1, :] |= np.roll(blue, dx, axis=1)[1:, :]
+    blue &= nb
     out: dict = {"ok": False}
     y_red = next((y for y in range(CH_BOTTOM, CH_BOTTOM - 80, -1) if red[y].any()), None)
     if y_red is None:
