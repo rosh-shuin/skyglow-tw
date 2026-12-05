@@ -20,7 +20,6 @@ import os
 import re
 import tarfile
 import time
-import zipfile
 import io
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -464,10 +463,10 @@ def _merged_runs(row: np.ndarray, gap: int = 2) -> list[tuple[int, int]]:
     return out
 
 
-def _td_at_level(red: np.ndarray, t_path: dict, p: float) -> tuple[float | None, float | None]:
+def _td_at_level(red: np.ndarray, tmask: np.ndarray, p: float) -> tuple[float | None, float | None]:
     """Td at pressure p straight from the red pixels: red is used for nothing but the Td curve, so every red run on
     the level's row belongs to it (several runs or a long one = a nearly flat stretch, reported as uncertainty).
-    Where no red is near the level the curve is either hidden under the T curve (saturated: Td = T) or missing."""
+    Where no red is near the level the curve is either hidden under the T line (saturated: Td = T) or missing."""
     y = ch_y(p)
     yr = int(round(y))
     for r in (yr, yr - 1, yr + 1):
@@ -477,73 +476,101 @@ def _td_at_level(red: np.ndarray, t_path: dict, p: float) -> tuple[float | None,
             if a <= CH_LEFT + 1:
                 return None, None                             # runs into the left frame: too dry to read
             return ch_t((a + b) / 2, y), (b - a) / 2 / CH_CPX
-    near = [r for r in range(max(CH_TOP, yr - 40), min(CH_BOTTOM, yr + 40) + 1) if _merged_runs(red[r])]
-    t_here = _at_level(t_path, p)[0]
-    if t_here is not None and near:
-        below = [r for r in near if r > yr]
-        above = [r for r in near if r < yr]
-        if below and above:
-            xb = np.mean(_merged_runs(red[min(below)])[0])
-            xa = np.mean(_merged_runs(red[max(above)])[-1])
-            tb, ta = ch_t(xb, min(below)), ch_t(xa, max(above))
-            tpb = _at_level(t_path, ch_p(min(below)))[0]
-            tpa = _at_level(t_path, ch_p(max(above)))[0]
-            if tpb is not None and tpa is not None and abs(tb - tpb) <= 0.5 and abs(ta - tpa) <= 0.5:
-                return t_here, 0.2                            # red hidden under the blue T curve: saturated
-            if min(below) - max(above) > 16:
-                return None, None
-            f = (min(below) - y) / (min(below) - max(above))
-            return tb + f * (ta - tb), abs(ta - tb) / 2
-    return None, None
+    rb = next((r for r in range(yr + 2, min(CH_BOTTOM, yr + 120) + 1) if _merged_runs(red[r])), None)
+    ra = next((r for r in range(yr - 2, max(CH_TOP, yr - 120) - 1, -1) if _merged_runs(red[r])), None)
+    if rb is None or ra is None:
+        return None, None
+    xb = float(np.mean(_merged_runs(red[rb])[0]))
+    xa = float(np.mean(_merged_runs(red[ra])[-1]))
+    tb, ta = _t_row(tmask, rb), _t_row(tmask, ra)
+    t_here = _t_at_level(tmask, red, p)[0]
+    if tb is not None and ta is not None and t_here is not None and abs(xb - tb) <= 8 and abs(xa - ta) <= 8:
+        return t_here, 0.2                                    # red hidden under the T line: saturated
+    if rb - ra > 16:
+        return None, None
+    f = (rb - y) / (rb - ra)
+    return ch_t(xb + f * (xa - xb), y), abs(xa - xb) / 2 / CH_CPX
 
 
-def _trace(primary: np.ndarray, secondary: np.ndarray | None, y0: int, run0: tuple[int, int],
-           window: int = 10, max_gap: int = 12) -> dict[int, tuple[float, float]]:
-    """Follow a plotted curve upward from run0 on row y0, one row at a time: the run overlapping the previous run
-    widened by `window` px wins (nearest first); the other colour is used where this one is hidden under it."""
-    path: dict[int, tuple[float, float]] = {y0: ((run0[0] + run0[1]) / 2, (run0[1] - run0[0]) / 2)}
-    lo, hi = run0
-    gap = 0
-    on_other = 0
-    for y in range(y0 - 1, CH_TOP - 1, -1):
-        cands = [r for r in _merged_runs(primary[y]) if r[1] >= lo - window and r[0] <= hi + window]
-        if cands:
-            on_other = 0
-        elif secondary is not None:
-            cands = [r for r in _merged_runs(secondary[y]) if r[1] >= lo - window and r[0] <= hi + window]
-            on_other += 1 if cands else 0
-        if not cands:
-            gap += 1
-            if gap > max_gap:
-                break
+def _long_components(mask: np.ndarray, min_rows: int) -> np.ndarray:
+    """Keep the 8-connected pixel groups that span at least min_rows rows (pieces of the T line), dropping strays."""
+    ys, xs = np.nonzero(mask)
+    pts = set(zip(ys.tolist(), xs.tolist()))
+    seen: set = set()
+    keep = np.zeros_like(mask)
+    for p in list(pts):
+        if p in seen:
             continue
-        gap = 0
-        best = min(cands, key=lambda r: (max(0, r[0] - hi, lo - r[1]), abs((r[0] + r[1]) / 2 - (lo + hi) / 2)))
-        path[y] = ((best[0] + best[1]) / 2, (best[1] - best[0]) / 2)
-        lo, hi = best
-    return path
+        seen.add(p)
+        stack, members = [p], []
+        while stack:
+            y, x = stack.pop()
+            members.append((y, x))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    q = (y + dy, x + dx)
+                    if q in pts and q not in seen:
+                        seen.add(q)
+                        stack.append(q)
+        rows = [y for y, _ in members]
+        if max(rows) - min(rows) + 1 >= min_rows:
+            for y, x in members:
+                keep[y, x] = True
+    return keep
 
 
-def _at_level(path: dict, p: float, clip_x: int | None = None) -> tuple[float | None, float | None]:
-    """Curve value at pressure p: the traced row nearest to the level, or a straight line between the nearest traced
-    rows below and above it when the curve is hidden there (isobar, parcel curve or the other curve on top)."""
+def _t_row(tmask: np.ndarray, y: int) -> float | None:
+    """x of the T line on row y: the run there, or with several runs the one nearest the line's run on nearby rows."""
+    runs = _merged_runs(tmask[y])
+    if not runs:
+        return None
+    if len(runs) == 1:
+        return (runs[0][0] + runs[0][1]) / 2
+    ref = [(_merged_runs(tmask[r])[0][0] + _merged_runs(tmask[r])[0][1]) / 2
+           for r in range(y - 6, y + 7) if r != y and 0 <= r < tmask.shape[0] and len(_merged_runs(tmask[r])) == 1]
+    if not ref:
+        return None
+    m = float(np.median(ref))
+    a, b = min(runs, key=lambda r: abs((r[0] + r[1]) / 2 - m))
+    return (a + b) / 2
+
+
+def _saturated_x(tmask: np.ndarray, red: np.ndarray, yr: int) -> float | None:
+    """Where the T line is missing on row yr but the Td line is there and touches the T line at both ends of the
+    gap, the T line lies hidden under the Td line (saturated layer): return the Td line's x on that row."""
+    runs = _merged_runs(red[yr])
+    if not runs:
+        return None
+    rb = next((r for r in range(yr + 1, min(CH_BOTTOM, yr + 120) + 1) if _t_row(tmask, r) is not None), None)
+    ra = next((r for r in range(yr - 1, max(CH_TOP, yr - 120) - 1, -1) if _t_row(tmask, r) is not None), None)
+    if rb is None or ra is None:
+        return None
+    for r in (rb, ra):
+        xt = _t_row(tmask, r)
+        red_r = [run for rr in (r - 1, r, r + 1) for run in _merged_runs(red[min(CH_BOTTOM, max(CH_TOP, rr))])]
+        # the two lines (about 3 px wide each) touch: T's centre within 5 px of the nearest edge of a Td run
+        if not red_r or min(max(0.0, a - xt, xt - b) for a, b in red_r) > 5:
+            return None
+    return (runs[-1][0] + runs[-1][1]) / 2
+
+
+def _t_at_level(tmask: np.ndarray, red: np.ndarray, p: float) -> tuple[float | None, float | None]:
     y = ch_y(p)
     yr = int(round(y))
-    rows = [r for r in (yr, yr - 1, yr + 1) if r in path]
-    if rows:
-        xc, hw = path[min(rows, key=lambda r: abs(r - y))]
-    else:
-        below = [r for r in path if yr < r <= yr + 8]
-        above = [r for r in path if yr - 8 <= r < yr]
-        if not below or not above:
-            return None, None
-        b, a = min(below), max(above)
-        f = (b - y) / (b - a)
-        xc = path[b][0] + f * (path[a][0] - path[b][0])
-        hw = max(path[a][1], path[b][1], abs(path[a][0] - path[b][0]) / 2)
-    if clip_x is not None and xc - hw <= clip_x + 1:
-        return None, None                                     # curve runs into the left frame (too dry/cold)
-    return ch_t(xc, y), hw / CH_CPX
+    for r in (yr, yr - 1, yr + 1):
+        x = _t_row(tmask, r)
+        if x is not None:
+            return ch_t(x, y), 0.15
+    for r in (yr, yr - 1, yr + 1):
+        xs = _saturated_x(tmask, red, r)
+        if xs is not None:
+            return ch_t(xs, y), 0.3
+    below = next(((r, x) for r in range(yr + 2, yr + 9) if (x := _t_row(tmask, r)) is not None), None)
+    above = next(((r, x) for r in range(yr - 2, yr - 9, -1) if (x := _t_row(tmask, r)) is not None), None)
+    if below is None or above is None:
+        return None, None
+    f = (below[0] - y) / (below[0] - above[0])
+    return ch_t(below[1] + f * (above[1] - below[1]), y), abs(above[1] - below[1]) / 2 / CH_CPX
 
 
 def digitize_skewt(rgb: np.ndarray) -> dict:
@@ -554,7 +581,8 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
     area[CH_BOX[1]:CH_BOX[3], CH_BOX[0]:CH_BOX[2]] = False
     # line cores only: T is drawn in pure (2, 2, 254) and Td in (255, 0, 0); dry adiabats and the CAPE/CIN hatching are
     # lighter blues, so they drop out here. Isolated core-coloured pixels (where a thin line happens to hit the pure
-    # colour) are removed by requiring a neighbour in the row above or below.
+    # colour) are removed by requiring a neighbour in the row above or below, and short pieces by requiring each
+    # connected piece of the T line to span 15 rows.
     red = (R >= 240) & (G <= 30) & (B <= 30) & area
     blue = (R <= 5) & (G <= 5) & (B >= 245) & area
     nb = np.zeros_like(blue)
@@ -563,30 +591,26 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
         nb[:-1, :] |= np.roll(blue, dx, axis=1)[1:, :]
     blue &= nb
     out: dict = {"ok": False}
+    tmask = _long_components(blue, 15)
+    rows_t = np.flatnonzero(tmask.any(axis=1))
+    if rows_t.size == 0:
+        out["why"] = "no T line"
+        return out
+    y_sfc = int(rows_t.max())
+    if y_sfc < ch_y(1050) - 60:
+        out["why"] = "T line does not reach the surface"
+        return out
     y_red = next((y for y in range(CH_BOTTOM, CH_BOTTOM - 80, -1) if red[y].any()), None)
-    if y_red is None:
-        out["why"] = "no Td curve"
-        return out
-    r_red = _merged_runs(red[y_red])[0]
-    xr = (r_red[0] + r_red[1]) / 2
-    start = None
-    for y in range(min(CH_BOTTOM, y_red + 3), y_red - 6, -1):
-        c = [r for r in _merged_runs(blue[y]) if r[1] >= xr - 3 and r[0] <= xr + 250]
-        if c:
-            start = (y, min(c, key=lambda r: abs((r[0] + r[1]) / 2 - xr)))
-            break
-    if start is None:
-        out["why"] = "no T curve near the surface"
-        return out
-    t_path = _trace(blue, red, start[0], start[1])
-    out.update({"ok": True, "y_sfc_T": start[0], "p_sfc_T": round(ch_p(start[0]), 1),
-                "T_sfc": round(ch_t((start[1][0] + start[1][1]) / 2, start[0]), 2),
-                "Td_sfc": round(ch_t(xr, y_red), 2), "t_top_p": round(ch_p(min(t_path)), 1), "levels": {}})
+    x_sfc = _t_row(tmask, y_sfc)
+    out.update({"ok": True, "p_sfc_T": round(ch_p(y_sfc), 1),
+                "T_sfc": None if x_sfc is None else round(ch_t(x_sfc, y_sfc), 2),
+                "Td_sfc": None if y_red is None else round(ch_t(float(np.mean(_merged_runs(red[y_red])[0])), y_red), 2),
+                "t_top_p": round(ch_p(int(rows_t.min())), 1), "levels": {}})
     for p in CH_LEVELS:
-        if ch_y(p) > start[0] + 1:
+        if ch_y(p) > y_sfc + 1:
             continue                                          # below the surface
-        t, ut = _at_level(t_path, p)
-        td, utd = _td_at_level(red, t_path, p)
+        t, ut = _t_at_level(tmask, red, p)
+        td, utd = _td_at_level(red, tmask, p)
         if t is not None and td is not None and td > t + 0.3:
             td = t                                            # curves touching: saturated
         out["levels"][p] = {"t": t, "td": td, "u_t": ut, "u_td": utd}
