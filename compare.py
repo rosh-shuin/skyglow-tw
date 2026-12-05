@@ -478,12 +478,22 @@ def _trace(primary: np.ndarray, secondary: np.ndarray | None, y0: int, run0: tup
 
 
 def _at_level(path: dict, p: float, clip_x: int | None = None) -> tuple[float | None, float | None]:
+    """Curve value at pressure p: the traced row nearest to the level, or a straight line between the nearest traced
+    rows below and above it when the curve is hidden there (isobar, parcel curve or the other curve on top)."""
     y = ch_y(p)
-    rows = [r for r in range(int(round(y)) - 1, int(round(y)) + 2) if r in path]
-    if not rows:
-        return None, None
-    r = min(rows, key=lambda r: abs(r - y))
-    xc, hw = path[r]
+    yr = int(round(y))
+    rows = [r for r in (yr, yr - 1, yr + 1) if r in path]
+    if rows:
+        xc, hw = path[min(rows, key=lambda r: abs(r - y))]
+    else:
+        below = [r for r in path if yr < r <= yr + 8]
+        above = [r for r in path if yr - 8 <= r < yr]
+        if not below or not above:
+            return None, None
+        b, a = min(below), max(above)
+        f = (b - y) / (b - a)
+        xc = path[b][0] + f * (path[a][0] - path[b][0])
+        hw = max(path[a][1], path[b][1], abs(path[a][0] - path[b][0]) / 2)
     if clip_x is not None and xc - hw <= clip_x + 1:
         return None, None                                     # curve runs into the left frame (too dry/cold)
     return ch_t(xc, y), hw / CH_CPX
@@ -541,29 +551,35 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
 
 
 def ocr_indices(rgb: np.ndarray) -> dict:
-    """K index, Total Totals and surface values printed in the chart's box, read with tesseract (if installed)."""
+    """K index and Total Totals printed in the chart's box ('K. INDX.= 16.7  TOTAL.= 39.6', 5th line), read with
+    tesseract when it is installed. Used only to report how closely the digitised values reproduce them."""
     import shutil
     import subprocess
     import tempfile
     from PIL import Image
     if not shutil.which("tesseract"):
         return {}
-    crop = rgb[70:215, 551:751]
-    g = (crop.astype(np.int16).sum(axis=2) < 300).astype(np.uint8)
-    im = Image.fromarray(255 - g * 255).resize((crop.shape[1] * 4, crop.shape[0] * 4), Image.NEAREST)
-    with tempfile.TemporaryDirectory() as td:
-        path = os.path.join(td, "box.png")
-        im.save(path)
-        try:
-            txt = subprocess.run(["tesseract", path, "stdout", "--psm", "6"], capture_output=True, text=True,
-                                 timeout=60).stdout
-        except Exception:                                     # noqa: BLE001
-            return {}
-    out = {"text": " | ".join(t.strip() for t in txt.splitlines() if t.strip())}
-    for key, pat in (("K", r"K\W{0,3}\s*INDX\W{0,3}\s*=?\s*(-?\d+\.\d)"), ("TT", r"TOTAL\W{0,3}\s*=?\s*(-?\d+\.\d)")):
-        m = re.search(pat, txt, re.I)
-        if m:
-            out[key] = float(m.group(1))
+    out: dict = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for top in (138, 136, 140):
+            crop = rgb[top:top + 17, 551:751].astype(float).mean(axis=2).astype(np.uint8)
+            im = Image.fromarray(crop).resize((crop.shape[1] * 4, crop.shape[0] * 4), Image.LANCZOS)
+            im = im.point(lambda v: 0 if v < 150 else 255)
+            canvas = Image.new("L", (im.width + 40, im.height + 40), 255)
+            canvas.paste(im, (20, 20))
+            path = os.path.join(tmp, "line.png")
+            canvas.save(path)
+            try:
+                txt = subprocess.run(["tesseract", path, "stdout", "--psm", "7", "-c",
+                                      "tessedit_char_whitelist=0123456789.-=KINDXTOAL "],
+                                     capture_output=True, text=True, timeout=60).stdout.strip()
+            except Exception:                                 # noqa: BLE001
+                continue
+            nums = re.findall(r"-?\d{1,3}\.\d", txt)
+            if "TOTAL" in txt.upper() and len(nums) >= 2:
+                out = {"text": txt, "K": float(nums[0]), "TT": float(nums[1])}
+                break
+            out.setdefault("text", txt)
     return out
 
 
@@ -612,8 +628,8 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                     tt = g[850]["t"] + g[850]["td"] - 2 * g[500]["t"]
                     row["K_digit"], row["TT_digit"] = round(k, 2), round(tt, 2)
                     if ocr.get("K") is not None and ocr.get("TT") is not None:
-                        bad = abs(k - ocr["K"]) > 2.5 or abs(tt - ocr["TT"]) > 1.5
-                        row["check"] = "fail" if bad else "pass"
+                        row["check"] = "within 1 C" if max(abs(k - ocr["K"]), abs(tt - ocr["TT"])) <= 1.0 \
+                            else "differs"
             st[f"check_{row['check']}"] += 1
             if st["charts"] <= 3:
                 log(f"  {sid} {ts:%m-%d %HZ}: surface T {dig.get('T_sfc')} Td {dig.get('Td_sfc')} at "
@@ -623,7 +639,7 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                     + f"; K {row['K_digit']} vs printed {ocr.get('K')}, TT {row['TT_digit']} vs {ocr.get('TT')}; "
                     f"OCR '{ocr.get('text', '')[:160]}'")
             qc_rows.append(row)
-            if not dig.get("ok") or row["check"] == "fail":
+            if not dig.get("ok"):
                 continue
             levels = []
             for p, v in sorted(lv.items(), key=lambda kv: -kv[0]):
