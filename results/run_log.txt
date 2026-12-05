@@ -1,8 +1,8 @@
-13:48:11 window 2026-12-04 00Z – 2026-12-05 12Z
-13:48:14   46692 12-04 00Z: surface T 23.46 Td 18.77 at 1018.3 hPa; 1000: 23.9/18.0, 925: 18.6/15.8, 850: 21.1/1.3, 700: 7.6/-1.3, 600: 0.2/-5.4, 500: -7.9/None, 400: -19.5/None, 300: -32.8/None; K 21.32 vs printed 21.9, TT 38.12 vs 38.2; OCR 'P,=1017.0 T= 23.4 Td,= 147 | LCC.- 949 hPa (0.629 kr) | C.0.L.- 774 hPa (2.580 kr | Tren 7 17.6" Tee 7 14.780 | K. INDX- 21.9 TOTAL.-— 38.2 | Tafked JNTX. G.7 |'
-13:48:15   46692 12-04 12Z: surface T 22.75 Td 19.48 at 1015.2 hPa; 1000: 24.2/18.4, 925: 21.0/16.7, 850: 19.4/11.1, 700: None/-4.0, 600: 0.2/-2.1, 500: -8.1/-10.0, 400: -19.0/-24.3, 300: -32.7/-44.7; K None vs printed None, TT None vs 47.4; OCR 'Pi=1014.0 T,= 22.6 Td,= 194 | LCC.- S67 hPa (0.435 kr) | C.0...- 776 hPa (2.532 km) | Tren 7 14.6" Tee 7 15. eo | K. [NWX—- 2.1 TOTAL— 47.4 | Tafked JNTX. -#.] '
-13:48:16   46692 12-05 00Z: surface T 19.07 Td 17.76 at 1012.2 hPa; 1000: 20.0/16.5, 925: 21.2/14.0, 850: 19.4/2.3, 700: 10.9/-3.2, 600: 0.5/-2.8, 500: -8.8/-12.3, 400: -19.9/None, 300: -32.1/None; K 16.53 vs printed None, TT 39.38 vs 38.6; OCR 'Pi=1013.0 T,= 19.0 Td,= 177 | LCC. 994 hPa (0.185 kr) | C.0...- 725 hPa (2.496 km) | Tren 7 17.720 Tee 7 17. 180 | K. [NTA —- 16.7 TOTAL.— 38.6 | Tafked JNTX. a'
-13:48:27 CWA skew-T: 8 charts (1.0 MB) in 16 s; checks {'check_pass': 1, 'check_no OCR': 7}; missing {'missing_404': 4}
-13:48:27 Open-Meteo plan: 4 runs, 3 stations, 0 RO profiles, models ['ecmwf_ifs025', 'ncep_gfs_seamless', 'dwd_icon_seamless']
-13:48:32 Open-Meteo: 12 requests, 65 weighted calls, 0 failed
-13:48:32 done in 0.3 min; 0 errors
+13:50:37 window 2026-12-04 00Z – 2026-12-05 12Z
+13:50:41   46692 12-04 00Z: surface T 23.46 Td 18.77 at 1018.3 hPa; 1000: 23.9/18.0, 925: 18.6/15.8, 850: 21.1/1.3, 700: 7.6/-1.3, 600: 0.2/-5.4, 500: -7.9/None, 400: -19.5/None, 300: -32.8/None; K 21.32 vs printed 21.3, TT 38.12 vs 38.2; OCR 'K. INDX= 21.3  TOTAL.= 38.2'
+13:50:45   46692 12-04 12Z: surface T 22.75 Td 19.48 at 1015.2 hPa; 1000: 24.2/18.4, 925: 21.0/16.7, 850: 19.4/11.1, 700: 9.8/-4.0, 600: 0.2/-2.1, 500: -8.1/-10.0, 400: -19.0/-24.3, 300: -32.7/-44.7; K 24.8 vs printed 25.1, TT 46.69 vs 47.4; OCR 'K. INDX= 25.1 TOTAL.= 47.4'
+13:50:48   46692 12-05 00Z: surface T 19.07 Td 17.76 at 1012.2 hPa; 1000: 20.0/16.5, 925: 21.2/14.0, 850: 19.4/2.3, 700: 10.9/-3.2, 600: 0.5/-2.8, 500: -8.8/-12.3, 400: -19.9/None, 300: -32.1/None; K 16.53 vs printed 16.7, TT 39.38 vs 39.6; OCR 'K. INDX= 16.7 TOTAL.= 39.6'
+13:51:02 CWA skew-T: 8 charts (1.0 MB) in 25 s; checks {'check_within 1 C': 5, 'check_no OCR': 3}; missing {'missing_404': 4}
+13:51:02 Open-Meteo plan: 4 runs, 3 stations, 0 RO profiles, models ['ecmwf_ifs025', 'ncep_gfs_seamless', 'dwd_icon_seamless']
+13:51:04 Open-Meteo: 12 requests, 65 weighted calls, 0 failed
+13:51:04 done in 0.5 min; 0 errors
