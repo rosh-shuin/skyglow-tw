@@ -34,18 +34,16 @@ H = 3600
 MODELS = ["ecmwf_ifs025", "ncep_gfs_seamless", "dwd_icon_seamless"]
 LABEL = {"ecmwf_ifs025": "ECMWF IFS 0.25°", "ncep_gfs_seamless": "GFS", "dwd_icon_seamless": "ICON"}
 ALL_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300]
-NATIVE = {   # Open-Meteo returns null for IFS 0.25° at 975/950/900/800 hPa (skyglow-tw config/models.yaml, 2026-11-28)
-    "ecmwf_ifs025": [1000, 925, 850, 700, 600, 500, 400, 300],
-    "ncep_gfs_seamless": ALL_LEVELS,
-    "dwd_icon_seamless": ALL_LEVELS,
-}
+# Open-Meteo's Single Runs archive keeps only the standard levels 1000/925/850/700/600/500/400/300... for every model:
+# the run of 2026-12-05 got null at 975/950/900/800 hPa for GFS and ICON too, so all models use the same levels.
+NATIVE = {m: [1000, 925, 850, 700, 600, 500, 400, 300] for m in MODELS}
 COMMON = [1000, 925, 850, 700, 600, 500, 400, 300]
 SONDE_LEVELS = [p for p in COMMON if p >= 500]          # radiosonde scores: 1000-500 hPa
 LOW, MID = [1000, 925, 850], [700, 600, 500]
 FEATURE_COMMON = [1000, 925, 850, 700]                   # cloud-sea features from 1000 to 700 hPa
 RH_SAT = 95.0                                            # skyglow-tw config/scoring.yaml sea.saturated_rh
 SAT_BASE_MAX_M = 2500.0
-TOL_T, TOL_TD, TOL_N = 1.0, 2.0, 2.0
+TOL_T, TOL_TD, TOL_N = 1.0 + 1e-6, 2.0 + 1e-6, 2.0   # +1e-6: ties at exactly 1.0 / 2.0 count as within
 LEADS = (12, 24)
 TW_CENTER = (23.7, 121.0)
 RO_BOX = (19.0, 28.5, 116.0, 126.0)                      # lat min, lat max, lon min, lon max
@@ -897,6 +895,8 @@ def fetch_models(sondes: dict, meta: dict, ro: list[dict], info: dict) -> tuple[
                         n_fail += 1
                         error(f"open-meteo stations {model} run {run:%Y-%m-%d %H}Z: {exc}")
                     else:
+                        if all(v is None for v in (items[0]["data"].get(f"temperature_{levels[0]}hPa") or [None])):
+                            info.setdefault("om_empty_runs", {}).setdefault(model, []).append(f"{run:%m-%d %H}Z")
                         for sid, item in zip(st_ids, items):
                             grid_seen.setdefault((sid, model), (item["lat"], item["lon"], item["elev"]))
                             for lead in LEADS:
@@ -1089,7 +1089,7 @@ def score_sondes(sondes: dict, st_out: dict) -> tuple[dict, list[dict]]:
         L["models_on_persistence_keys"] = {m: block(v) for m, v in pers_model.items()}
         # cloud-sea features from 1000 to 700 hPa: common levels, then each model's own levels
         L["features"] = {}
-        for tag in ("common", "native"):
+        for tag in ("common",):
             pairs: dict = defaultdict(list)
             for (sid, v) in sorted({(r["station"], r["valid"]) for r in rows if r["lead"] == lead}):
                 per = {}
