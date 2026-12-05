@@ -411,6 +411,248 @@ def sonde_at(s: dict, p: float) -> dict | None:
     return {"t": t, "td": td, "rh": None if td is None else rh_from_td(t, td), "z": z}
 
 
+# ------------------------------------------------------------------------------------------------ CWA skew-T charts
+
+# Taiwan's own soundings: the CWA climate portal (climate.cwa.gov.tw/SkewTDiagram, from 2024-09-08) publishes only
+# skew-T GIF charts, so T and Td are read off the chart. Geometry measured on SKW___000_26120500_46692.gif
+# (950 x 950): isobars at y = 831.0 - 330.8 ln(1000/p) (100..1000 hPa rows 69..831 all within 0.6 px), isotherms at
+# 45 degrees, 9.917 px per C with T = -20 C at x = 156 on the bottom frame (y = 862; the 5 C yellow/white band edges
+# fall within 1 px of it), dry adiabats every 10 C of potential temperature drawn in the same blue as the T curve,
+# Td in red. Each chart prints K index and Total Totals, which are recomputed from the digitised 850/700/500 hPa
+# values as a check (that chart: K 16.4 vs printed 16.7, TT 39.3 vs 39.6).
+CWA_SKEWT = "https://climate.cwa.gov.tw/archive/SkewT/{ym}/SKW___000_{ymdh}_{sid}.gif"
+CWA_STATIONS = {"46692": ("臺北（板橋）", 24.9993, 121.4338), "46699": ("花蓮", 23.9770, 121.6050),
+                "46695": ("彭佳嶼", 25.6280, 122.0797)}
+CH_Y1000, CH_YSCALE = 831.0, 330.8
+CH_X0, CH_YB, CH_CPX, CH_SKEW = 156.0, 862.0, 9.917, 1.0
+CH_LEFT, CH_RIGHT, CH_TOP, CH_BOTTOM = 157, 750, 70, 860
+CH_BOX = (548, 0, 760, 300)                 # printed index box (x0, y0, x1, y1), ignored when tracing
+CH_LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300]
+
+
+def ch_y(p: float) -> float:
+    return CH_Y1000 - CH_YSCALE * math.log(1000.0 / p)
+
+
+def ch_p(y: float) -> float:
+    return 1000.0 * math.exp((y - CH_Y1000) / CH_YSCALE)
+
+
+def ch_t(x: float, y: float) -> float:
+    return -20.0 + (x - CH_X0 - CH_SKEW * (CH_YB - y)) / CH_CPX
+
+
+def ch_x(t: float, y: float) -> float:
+    return CH_X0 + CH_CPX * (t + 20.0) + CH_SKEW * (CH_YB - y)
+
+
+def _row_runs(row: np.ndarray) -> list[tuple[int, int]]:
+    xs = np.flatnonzero(row)
+    if xs.size == 0:
+        return []
+    cut = np.flatnonzero(np.diff(xs) > 1)
+    return list(zip(np.r_[xs[0], xs[cut + 1]].tolist(), np.r_[xs[cut], xs[-1]].tolist()))
+
+
+def _trace(primary: np.ndarray, secondary: np.ndarray | None, y0: int, run0: tuple[int, int],
+           window: int = 10, max_gap: int = 12) -> dict[int, tuple[float, float]]:
+    """Follow a plotted curve upward from run0 on row y0, one row at a time: the run overlapping the previous run
+    widened by `window` px wins (nearest first); the other colour is used where this one is hidden under it."""
+    path: dict[int, tuple[float, float]] = {y0: ((run0[0] + run0[1]) / 2, (run0[1] - run0[0]) / 2)}
+    lo, hi = run0
+    gap = 0
+    for y in range(y0 - 1, CH_TOP - 1, -1):
+        cands = [r for r in _row_runs(primary[y]) if r[1] >= lo - window and r[0] <= hi + window]
+        if not cands and secondary is not None:
+            cands = [r for r in _row_runs(secondary[y]) if r[1] >= lo - window and r[0] <= hi + window]
+        if not cands:
+            gap += 1
+            if gap > max_gap:
+                break
+            continue
+        gap = 0
+        best = min(cands, key=lambda r: (max(0, r[0] - hi, lo - r[1]), abs((r[0] + r[1]) / 2 - (lo + hi) / 2)))
+        path[y] = ((best[0] + best[1]) / 2, (best[1] - best[0]) / 2)
+        lo, hi = best
+    return path
+
+
+def _at_level(path: dict, p: float, clip_x: int | None = None) -> tuple[float | None, float | None]:
+    y = ch_y(p)
+    rows = [r for r in range(int(round(y)) - 1, int(round(y)) + 2) if r in path]
+    if not rows:
+        return None, None
+    r = min(rows, key=lambda r: abs(r - y))
+    xc, hw = path[r]
+    if clip_x is not None and xc - hw <= clip_x + 1:
+        return None, None                                     # curve runs into the left frame (too dry/cold)
+    return ch_t(xc, y), hw / CH_CPX
+
+
+def digitize_skewt(rgb: np.ndarray) -> dict:
+    """T and Td (C) at CH_LEVELS from a CWA skew-T chart, with each value's half-width uncertainty (C)."""
+    R, G, B = (rgb[..., i].astype(np.int16) for i in range(3))
+    area = np.zeros(R.shape, dtype=bool)
+    area[CH_TOP:CH_BOTTOM + 1, CH_LEFT:CH_RIGHT + 1] = True
+    area[CH_BOX[1]:CH_BOX[3], CH_BOX[0]:CH_BOX[2]] = False
+    red = (R > 200) & (G < 150) & (B < 100) & area
+    blue = (B > 150) & (R < 130) & (G < 130) & area
+    # drop thin blue runs lying on a dry adiabat (theta every 10 C); the T curve survives except where it crosses one
+    for y in range(CH_TOP, CH_BOTTOM + 1):
+        runs = _row_runs(blue[y])
+        if not runs:
+            continue
+        p = ch_p(y)
+        adi = [ch_x((th + 273.15) * (p / 1000.0) ** 0.2857 - 273.15, y) for th in range(-60, 220, 10)]
+        for a, b in runs:
+            if b - a <= 2 and any(abs((a + b) / 2 - x) <= 1.6 for x in adi):
+                blue[y, a:b + 1] = False
+    out: dict = {"ok": False}
+    y_red = next((y for y in range(CH_BOTTOM, CH_BOTTOM - 80, -1) if red[y].any()), None)
+    if y_red is None:
+        out["why"] = "no Td curve"
+        return out
+    r_red = min(_row_runs(red[y_red]), key=lambda r: r[0])
+    xr = (r_red[0] + r_red[1]) / 2
+    start = None
+    for y in range(min(CH_BOTTOM, y_red + 6), y_red - 8, -1):
+        c = [r for r in _row_runs(blue[y]) if r[1] >= xr - 3 and r[0] <= xr + 60]
+        if c:
+            start = (y, min(c, key=lambda r: abs((r[0] + r[1]) / 2 - xr)))
+            break
+    if start is None:
+        out["why"] = "no T curve near the surface"
+        return out
+    td_path = _trace(red, blue, y_red, r_red)
+    t_path = _trace(blue, red, start[0], start[1])
+    out.update({"ok": True, "y_sfc_T": start[0], "p_sfc_T": round(ch_p(start[0]), 1),
+                "T_sfc": round(ch_t((start[1][0] + start[1][1]) / 2, start[0]), 2),
+                "Td_sfc": round(ch_t(xr, y_red), 2), "t_top_p": round(ch_p(min(t_path)), 1),
+                "td_top_p": round(ch_p(min(td_path)), 1), "levels": {}})
+    for p in CH_LEVELS:
+        if ch_y(p) > start[0] + 1:
+            continue                                          # below the surface
+        t, ut = _at_level(t_path, p)
+        td, utd = _at_level(td_path, p, clip_x=CH_LEFT)
+        if t is not None and td is not None and td > t + 0.3:
+            td = t                                            # curves touching: saturated
+        out["levels"][p] = {"t": t, "td": td, "u_t": ut, "u_td": utd}
+    return out
+
+
+def ocr_indices(rgb: np.ndarray) -> dict:
+    """K index, Total Totals and surface values printed in the chart's box, read with tesseract (if installed)."""
+    import shutil
+    import subprocess
+    import tempfile
+    from PIL import Image
+    if not shutil.which("tesseract"):
+        return {}
+    crop = rgb[70:215, 551:751]
+    g = (crop.astype(np.int16).sum(axis=2) < 300).astype(np.uint8)
+    im = Image.fromarray(255 - g * 255).resize((crop.shape[1] * 4, crop.shape[0] * 4), Image.NEAREST)
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "box.png")
+        im.save(path)
+        try:
+            txt = subprocess.run(["tesseract", path, "stdout", "--psm", "6"], capture_output=True, text=True,
+                                 timeout=60).stdout
+        except Exception:                                     # noqa: BLE001
+            return {}
+    out = {"text": " | ".join(t.strip() for t in txt.splitlines() if t.strip())}
+    for key, pat in (("K", r"K\W{0,3}\s*INDX\W{0,3}\s*=?\s*(-?\d+\.\d)"), ("TT", r"TOTAL\W{0,3}\s*=?\s*(-?\d+\.\d)")):
+        m = re.search(pat, txt, re.I)
+        if m:
+            out[key] = float(m.group(1))
+    return out
+
+
+def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]:
+    from PIL import Image
+    st: Counter = Counter()
+    sondes: dict[str, list[dict]] = defaultdict(list)
+    qc_rows: list[dict] = []
+    t = t0
+    times = []
+    while t <= t1:
+        times.append(t)
+        t += timedelta(hours=12)
+    t_start = time.time()
+    for sid in CWA_STATIONS:
+        for ts in times:
+            url = CWA_SKEWT.format(ym=f"{ts:%Y%m}", ymdh=f"{ts:%y%m%d%H}", sid=sid)
+            try:
+                r = http_get(url, timeout=(20, 60))
+            except RuntimeError as exc:
+                st["fetch_error"] += 1
+                if st["fetch_error"] <= 3:
+                    log(str(exc))
+                continue
+            if r.status_code != 200 or not r.content.startswith(b"GIF"):
+                st[f"missing_{r.status_code}"] += 1
+                continue
+            st["charts"] += 1
+            st["bytes"] += len(r.content)
+            rgb = np.asarray(Image.open(io.BytesIO(r.content)).convert("RGB"))
+            if rgb.shape[:2] != (950, 950):
+                st["unexpected_size"] += 1
+                continue
+            dig = digitize_skewt(rgb)
+            ocr = ocr_indices(rgb)
+            row = {"station": sid, "valid": f"{ts:%Y-%m-%dT%HZ}", "ok": dig.get("ok"), "why": dig.get("why", ""),
+                   "T_sfc": dig.get("T_sfc"), "Td_sfc": dig.get("Td_sfc"), "p_sfc": dig.get("p_sfc_T"),
+                   "K_printed": ocr.get("K"), "TT_printed": ocr.get("TT"), "K_digit": None, "TT_digit": None,
+                   "check": "no OCR"}
+            lv = dig.get("levels") or {}
+            if dig.get("ok"):
+                g = {p: lv.get(p) or {} for p in (850, 700, 500)}
+                if all(g[p].get("t") is not None for p in g) and g[850].get("td") is not None \
+                        and g[700].get("td") is not None:
+                    k = (g[850]["t"] - g[500]["t"]) + g[850]["td"] - (g[700]["t"] - g[700]["td"])
+                    tt = g[850]["t"] + g[850]["td"] - 2 * g[500]["t"]
+                    row["K_digit"], row["TT_digit"] = round(k, 2), round(tt, 2)
+                    if ocr.get("K") is not None and ocr.get("TT") is not None:
+                        bad = abs(k - ocr["K"]) > 2.5 or abs(tt - ocr["TT"]) > 1.5
+                        row["check"] = "fail" if bad else "pass"
+            st[f"check_{row['check']}"] += 1
+            if st["charts"] <= 3:
+                log(f"  {sid} {ts:%m-%d %HZ}: surface T {dig.get('T_sfc')} Td {dig.get('Td_sfc')} at "
+                    f"{dig.get('p_sfc_T')} hPa; " + ", ".join(
+                        f"{p}: {None if v['t'] is None else round(v['t'], 1)}/"
+                        f"{None if v['td'] is None else round(v['td'], 1)}" for p, v in lv.items())
+                    + f"; K {row['K_digit']} vs printed {ocr.get('K')}, TT {row['TT_digit']} vs {ocr.get('TT')}; "
+                    f"OCR '{ocr.get('text', '')[:160]}'")
+            qc_rows.append(row)
+            if not dig.get("ok") or row["check"] == "fail":
+                continue
+            levels = []
+            for p, v in sorted(lv.items(), key=lambda kv: -kv[0]):
+                if v["t"] is None or (v["u_t"] or 0) > 1.0:
+                    st["level_T_ambiguous"] += v["t"] is not None
+                    continue
+                td = v["td"]
+                if td is not None and (v["u_td"] or 0) > 1.0:
+                    td = None                                 # nearly flat stretch of the Td line at this level
+                    st["level_Td_ambiguous"] += 1
+                levels.append({"p": float(p), "t": v["t"], "td": td, "z": None, "sfc": False,
+                               "rh": rh_from_td(v["t"], td) if td is not None else None})
+            if len(levels) >= 4:
+                sondes[sid].append({"id": sid, "time": ts, "levels": levels, "psfc": dig.get("p_sfc_T"),
+                                    "n_levels": len(levels)})
+            time.sleep(0.3)
+    info["cwa_counts"] = dict(st)
+    info["cwa_qc"] = qc_rows
+    log(f"CWA skew-T: {st['charts']} charts ({st['bytes'] / 1e6:.1f} MB) in {time.time() - t_start:.0f} s; "
+        f"checks {dict((k, v) for k, v in st.items() if k.startswith('check_'))}; missing "
+        f"{dict((k, v) for k, v in st.items() if k.startswith('missing_'))}")
+    meta = {}
+    for sid, snds in sondes.items():
+        name, la, lo = CWA_STATIONS[sid]
+        meta[sid] = {"id": sid, "name": name, "lat": la, "lon": lo, "n": len(snds),
+                     "first": snds[0]["time"].isoformat(), "last": snds[-1]["time"].isoformat()}
+    return dict(sondes), meta
+
+
 # ------------------------------------------------------------------------------------------------ COSMIC-2 RO
 
 C2_DIR = "https://data.cosmic.ucar.edu/gnss-ro/cosmic2/nrt/level2/{y}/{doy:03d}/"
@@ -1038,6 +1280,13 @@ def score_sondes(sondes: dict, st_out: dict) -> tuple[dict, list[dict]]:
             for p in ALL_LEVELS:
                 if p >= 500:
                     obs_cache[(sid, v, p)] = sonde_at(s, p)
+    zmod: dict = defaultdict(list)
+    for (sid, v, lead, model), prof in st_out.items():
+        for p, m in prof.items():
+            zmod[(sid, v, p)].append(m["z"])
+    for k, o in obs_cache.items():
+        if o and o.get("z") is None and zmod.get(k):
+            o["z"] = float(np.mean(zmod[k]))                  # chart soundings carry no heights
     for (sid, v, lead, model), prof in st_out.items():
         for p, m in prof.items():
             o = obs_cache.get((sid, v, p))
@@ -1262,7 +1511,9 @@ def step_summary(summary: dict, t_start: float) -> None:
     info = summary["sources"]
     ok, bad = [], []
     if so.get("stations"):
-        ok.append(f"探空：{len(so['stations'])} 站、{sum(s['n'] for s in so['stations'].values())} 次（NOAA NWSTG GTS BUFR，台灣周邊 500 km 內測站）")
+        src_txt = ("氣象署探空斜溫圖判讀" if info.get("sonde_source") == "cwa"
+                   else "NOAA NWSTG GTS BUFR，台灣周邊 500 km 內測站")
+        ok.append(f"探空：{len(so['stations'])} 站、{sum(s['n'] for s in so['stations'].values())} 次（{src_txt}）")
     else:
         bad.append("探空：沒有取得資料")
     if info.get("ro_days_ok") is not None:
@@ -1295,6 +1546,8 @@ def main() -> int:
     ap.add_argument("--max-ro", type=int, default=180)
     ap.add_argument("--skip-ro", action="store_true")
     ap.add_argument("--om-cap", type=float, default=7500)
+    ap.add_argument("--sondes", choices=("nwstg", "cwa"), default="nwstg",
+                    help="nwstg: GTS BUFR stations near Taiwan; cwa: Taiwan's own soundings read off CWA skew-T charts")
     args = ap.parse_args()
     t_start = time.time()
     os.makedirs(args.out, exist_ok=True)
@@ -1308,8 +1561,9 @@ def main() -> int:
     log(f"window {t0:%Y-%m-%d %H}Z – {t1:%Y-%m-%d %H}Z")
 
     sondes, meta = {}, {}
+    info["sonde_source"] = args.sondes
     try:
-        sondes, meta = load_sondes(t0, t1, info)
+        sondes, meta = (load_sondes_cwa if args.sondes == "cwa" else load_sondes)(t0, t1, info)
     except Exception as exc:                                  # noqa: BLE001
         error(f"radiosondes: {exc!r}")
     ro: list[dict] = []
@@ -1352,6 +1606,7 @@ def main() -> int:
                 "perigee_lat": round(p["plat"], 3), "perigee_lon": round(p["plon"], 3),
                 "lowest_km": round(p["lowest_km"], 3), "background": p["anc"], "lead_h": p.get("lead")}
                for p in ro])
+    write_csv(os.path.join(args.out, "cwa_chart_qc.csv"), info.pop("cwa_qc", []))
     with open(os.path.join(args.out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1, default=str)
     with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as f:
