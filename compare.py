@@ -454,6 +454,47 @@ def _row_runs(row: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.r_[xs[0], xs[cut + 1]].tolist(), np.r_[xs[cut], xs[-1]].tolist()))
 
 
+def _merged_runs(row: np.ndarray, gap: int = 2) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for a, b in _row_runs(row):
+        if out and a - out[-1][1] - 1 <= gap:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
+def _td_at_level(red: np.ndarray, t_path: dict, p: float) -> tuple[float | None, float | None]:
+    """Td at pressure p straight from the red pixels: red is used for nothing but the Td curve, so every red run on
+    the level's row belongs to it (several runs or a long one = a nearly flat stretch, reported as uncertainty).
+    Where no red is near the level the curve is either hidden under the T curve (saturated: Td = T) or missing."""
+    y = ch_y(p)
+    yr = int(round(y))
+    for r in (yr, yr - 1, yr + 1):
+        runs = _merged_runs(red[r])
+        if runs:
+            a, b = runs[0][0], runs[-1][1]
+            if a <= CH_LEFT + 1:
+                return None, None                             # runs into the left frame: too dry to read
+            return ch_t((a + b) / 2, y), (b - a) / 2 / CH_CPX
+    near = [r for r in range(yr - 8, yr + 9) if _merged_runs(red[r])]
+    t_here = _at_level(t_path, p)[0]
+    if t_here is not None and near:
+        below = [r for r in near if r > yr]
+        above = [r for r in near if r < yr]
+        if below and above:
+            xb = np.mean(_merged_runs(red[min(below)])[0])
+            xa = np.mean(_merged_runs(red[max(above)])[-1])
+            tb, ta = ch_t(xb, min(below)), ch_t(xa, max(above))
+            tpb = _at_level(t_path, ch_p(min(below)))[0]
+            tpa = _at_level(t_path, ch_p(max(above)))[0]
+            if tpb is not None and tpa is not None and abs(tb - tpb) <= 0.4 and abs(ta - tpa) <= 0.4:
+                return t_here, 0.2                            # red hidden under the blue T curve: saturated
+            f = (min(below) - y) / (min(below) - max(above))
+            return tb + f * (ta - tb), abs(ta - tb) / 2
+    return None, None
+
+
 def _trace(primary: np.ndarray, secondary: np.ndarray | None, y0: int, run0: tuple[int, int],
            window: int = 10, max_gap: int = 12) -> dict[int, tuple[float, float]]:
     """Follow a plotted curve upward from run0 on row y0, one row at a time: the run overlapping the previous run
@@ -461,10 +502,14 @@ def _trace(primary: np.ndarray, secondary: np.ndarray | None, y0: int, run0: tup
     path: dict[int, tuple[float, float]] = {y0: ((run0[0] + run0[1]) / 2, (run0[1] - run0[0]) / 2)}
     lo, hi = run0
     gap = 0
+    on_other = 0
     for y in range(y0 - 1, CH_TOP - 1, -1):
-        cands = [r for r in _row_runs(primary[y]) if r[1] >= lo - window and r[0] <= hi + window]
-        if not cands and secondary is not None:
-            cands = [r for r in _row_runs(secondary[y]) if r[1] >= lo - window and r[0] <= hi + window]
+        cands = [r for r in _merged_runs(primary[y]) if r[1] >= lo - window and r[0] <= hi + window]
+        if cands:
+            on_other = 0
+        elif secondary is not None:
+            cands = [r for r in _merged_runs(secondary[y]) if r[1] >= lo - window and r[0] <= hi + window]
+            on_other += 1 if cands else 0
         if not cands:
             gap += 1
             if gap > max_gap:
@@ -505,7 +550,7 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
     area = np.zeros(R.shape, dtype=bool)
     area[CH_TOP:CH_BOTTOM + 1, CH_LEFT:CH_RIGHT + 1] = True
     area[CH_BOX[1]:CH_BOX[3], CH_BOX[0]:CH_BOX[2]] = False
-    red = (R > 200) & (G < 150) & (B < 100) & area
+    red = (R > 180) & (R - G > 80) & (R - B > 80) & area
     blue = (B > 150) & (R < 130) & (G < 130) & area
     # drop thin blue runs lying on a dry adiabat (theta every 10 C); the T curve survives except where it crosses one
     for y in range(CH_TOP, CH_BOTTOM + 1):
@@ -522,28 +567,26 @@ def digitize_skewt(rgb: np.ndarray) -> dict:
     if y_red is None:
         out["why"] = "no Td curve"
         return out
-    r_red = min(_row_runs(red[y_red]), key=lambda r: r[0])
+    r_red = _merged_runs(red[y_red])[0]
     xr = (r_red[0] + r_red[1]) / 2
     start = None
-    for y in range(min(CH_BOTTOM, y_red + 6), y_red - 8, -1):
-        c = [r for r in _row_runs(blue[y]) if r[1] >= xr - 3 and r[0] <= xr + 60]
+    for y in range(min(CH_BOTTOM, y_red + 3), y_red - 6, -1):
+        c = [r for r in _merged_runs(blue[y]) if r[1] >= xr - 3 and r[0] <= xr + 250]
         if c:
             start = (y, min(c, key=lambda r: abs((r[0] + r[1]) / 2 - xr)))
             break
     if start is None:
         out["why"] = "no T curve near the surface"
         return out
-    td_path = _trace(red, blue, y_red, r_red)
     t_path = _trace(blue, red, start[0], start[1])
     out.update({"ok": True, "y_sfc_T": start[0], "p_sfc_T": round(ch_p(start[0]), 1),
                 "T_sfc": round(ch_t((start[1][0] + start[1][1]) / 2, start[0]), 2),
-                "Td_sfc": round(ch_t(xr, y_red), 2), "t_top_p": round(ch_p(min(t_path)), 1),
-                "td_top_p": round(ch_p(min(td_path)), 1), "levels": {}})
+                "Td_sfc": round(ch_t(xr, y_red), 2), "t_top_p": round(ch_p(min(t_path)), 1), "levels": {}})
     for p in CH_LEVELS:
         if ch_y(p) > start[0] + 1:
             continue                                          # below the surface
         t, ut = _at_level(t_path, p)
-        td, utd = _at_level(td_path, p, clip_x=CH_LEFT)
+        td, utd = _td_at_level(red, t_path, p)
         if t is not None and td is not None and td > t + 0.3:
             td = t                                            # curves touching: saturated
         out["levels"][p] = {"t": t, "td": td, "u_t": ut, "u_td": utd}
@@ -644,7 +687,8 @@ def load_sondes_cwa(t0: datetime, t1: datetime, info: dict) -> tuple[dict, dict]
                     k = (g[850]["t"] - g[500]["t"]) + g[850]["td"] - (g[700]["t"] - g[700]["td"])
                     tt = g[850]["t"] + g[850]["td"] - 2 * g[500]["t"]
                     row["K_digit"], row["TT_digit"] = round(k, 2), round(tt, 2)
-                    if ocr.get("K") is not None and ocr.get("TT") is not None:
+                    if ocr.get("K") is not None and ocr.get("TT") is not None and -40 <= ocr["K"] <= 60 \
+                            and 0 <= ocr["TT"] <= 75:
                         row["check"] = "within 1 C" if max(abs(k - ocr["K"]), abs(tt - ocr["TT"])) <= 1.0 \
                             else "differs"
             for p in CH_LEVELS:
