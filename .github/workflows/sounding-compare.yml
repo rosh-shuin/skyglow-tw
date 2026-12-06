@@ -31,7 +31,8 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: |
-          rm -rf results
+          # compare.py regenerates results/ whole; other scripts add their own subfolder next to it
+          case "$(cat run_args.txt)" in compare.py*) rm -rf results ;; esac
           python -I $(cat run_args.txt) --out results
       - name: Commit results
         if: ${{ !cancelled() }}
