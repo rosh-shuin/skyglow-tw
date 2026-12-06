@@ -1,1 +1,1 @@
-compare.py --sondes cwa --skip-ro --start 2026-10-01 --end 2026-12-04 --models ecmwf_ifs025,ncep_gfs_seamless,dwd_icon_seamless,jma_msm
+fetch_asof.py
