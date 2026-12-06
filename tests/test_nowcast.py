@@ -201,6 +201,8 @@ def test_model_learns_persistence_and_reports_unseen_days():
     assert used == "model"
     now = d.st["cond"][:, d.hours - 2]
     assert np.all(p[now == 1] > p[now == 0].max() if (now == 0).any() and (now == 1).any() else True)
+    strict = mdl.train(d, {**cfg, "leads": 1, "gate_min": 0.99}, log=lambda *_: None)   # skill too small to count
+    assert strict["leads"]["1"]["use"] == "clim" and strict["leads"]["1"]["bss_range"][0] > 0
 
 
 def test_without_signal_the_page_shows_climatology():

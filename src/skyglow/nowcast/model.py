@@ -28,9 +28,9 @@ Checked with blocked cross-validation: the days that have answers are cut into `
 is forecast by models fitted on the others (the penalty chosen again inside those, the spot rates counted again), and
 every number shown on the site comes from those forecasts of days the model had not seen. Climatology alone (the
 spot's rate and the hour of day, fitted the same way) is checked alongside. A lead shows the model only when it beats
-climatology in that check with room to spare: the `gate_q` quantile of the Brier skill score, resampling whole days
-`boot` times, is above 0. Otherwise the lead shows climatology and says so. The models in use are then fitted on all
-days.
+climatology in that check clearly and by enough to matter: the `gate_q` quantile of the Brier skill score, resampling
+whole days `boot` times, is above 0, and the skill score itself is at least `gate_min`. Otherwise the lead shows
+climatology and says so. The models in use are then fitted on all days.
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ FEATURES = ("st_cond", "st_cond_1h", "st_cond_3h", "st_down_rh", "st_up_rh", "st
 CLIM = tuple(f for f in FEATURES if f.startswith("c_"))
 CLIM_IDX = [FEATURES.index(c) for c in CLIM]
 DEFAULTS = {"leads": 24, "folds": 5, "inner_folds": 4, "l2": 1.0, "l2_grid": [1, 3, 10, 30, 100, 300, 1000, 10000],
-            "boot": 1000, "gate_q": 0.1, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
+            "boot": 1000, "gate_q": 0.1, "gate_min": 0.02, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
             "bins": [0.0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 1.0001], "hit_p": 0.5, "recent_days": 60,
             "down_rh": 97.0, "up_rh": 80.0, "rh_gap": 15.0, "chronic": 0.35, "min_days": 7}
 
@@ -331,7 +331,7 @@ def train(d: Data, cfg: dict, log=print) -> dict:
     recent_from = d.h0 + H * 3600 - int(cfg["recent_days"]) * 86400
     out = {"leads": {}, "features": list(FEATURES), "climatology": list(CLIM), "folds": int(cfg["folds"]),
            "lag_h": d.lag_h, "sites": d.sites, "period": [int(d.h0), int(d.h0 + (H - 1) * 3600)],
-           "gate_q": float(cfg["gate_q"]), "boot": int(cfg["boot"])}
+           "gate_q": float(cfg["gate_q"]), "gate_min": float(cfg["gate_min"]), "boot": int(cfg["boot"])}
     answered = np.unique(day_of_hour[(~np.isnan(d.y)).any(axis=0)])
     out["days"] = int(len(answered))
     for h in leads:
@@ -361,7 +361,9 @@ def train(d: Data, cfg: dict, log=print) -> dict:
             oofc[te] = predict(wc, muc, sdc, Xf[te][:, CLIM_IDX])
         ok = ~np.isnan(oof) & ~np.isnan(oofc)
         rng_bss = boot_bss(y[ok], oof[ok], oofc[ok], dv[ok], int(cfg["boot"]), float(cfg["gate_q"])) if ok.any() else None
-        use = "model" if rng_bss is not None and rng_bss[0] > 0 else "clim"
+        bc = float(np.mean((oofc[ok] - y[ok]) ** 2)) if ok.any() else 0.0
+        skill = 1.0 - float(np.mean((oof[ok] - y[ok]) ** 2)) / bc if bc > 0 else 0.0
+        use = "model" if rng_bss is not None and rng_bss[0] > 0 and skill >= float(cfg["gate_min"]) else "clim"
         lam = choose_l2(Xr, y, Srow, dv, S, cfg)
         Xa, rate = with_rate(Xr, y, Srow, Srow, S, cfg["prior_n"])
         w, mu, sd = fit_logistic(Xa, y, penalties(lam, cfg))

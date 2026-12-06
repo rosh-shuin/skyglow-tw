@@ -190,7 +190,8 @@ def nowcast_items(conn) -> tuple[dict, dict]:
         meta.update(version=model.get("version"), trained_at=_iso(model.get("trained_at")), days=model.get("days"),
                     period=[_iso(period[0]), _iso(period[1])], runs=model.get("runs"), truth=model.get("truth"),
                     pairs=model.get("pairs"), thresholds=model.get("thresholds"), folds=model.get("folds"),
-                    gate_q=model.get("gate_q"), boot=model.get("boot"), leads=leads, checked=checked,
+                    gate_q=model.get("gate_q"), gate_min=model.get("gate_min"), boot=model.get("boot"), leads=leads,
+                    checked=checked,
                     nwp_model=model.get("nwp_model"))
     pred = (status.get("predict") or {})
     meta["satellite_hour"] = pred.get("satellite_hour")
