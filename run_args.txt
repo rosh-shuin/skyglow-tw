@@ -1,1 +1,1 @@
-sat_check.py
+sat_sample.py
