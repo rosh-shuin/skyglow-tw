@@ -1,85 +1,2794 @@
 {
- "files": [],
+ "files": [
+  [
+   "AHI-L2-FLDK-Clouds/2026/12/05/1200/AHI-CHGT_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc",
+   "766023745"
+  ],
+  [
+   "AHI-L2-FLDK-Clouds/2026/12/05/1200/AHI-CMSK_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc",
+   "346272512"
+  ],
+  [
+   "AHI-L2-FLDK-Clouds/2026/12/05/1200/AHI-CPHS_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc",
+   "84815145"
+  ]
+ ],
+ "AHI-CHGT": {
+  "attrs": {
+   "Conventions": "b'CF-1.6'",
+   "Metadata_Conventions": "b'CF-1.6, Unidata Dataset Discovery v1.0'",
+   "standard_name_vocabulary": "b'CF Standard Name Table v76'",
+   "institution": "b'DOC/NOAA/NESDIS/OSPO > Office of Satellite and Product Operations, NESDIS, NOAA, U.S. Department of Commerce'",
+   "naming_authority": "b'gov.noaa.nesdis.nccf'",
+   "processing_level": "b'NOAA Level 2'",
+   "production_site": "b'N/A'",
+   "production_environment": "b'N/A'",
+   "sensor_band_identifier": "b'07,09,11,13,14,15,16'",
+   "sensor_band_central_radiation_wavelength": "b'3.8um,6.9um,8.95um,10.4um,11.2um,12.4um,13.3um'",
+   "satellite_name": "b'Himawari-9'",
+   "instrument_name": "b'AHI'",
+   "project": "b'NESDIS Common Cloud Framework'",
+   "references": "b'N/A'",
+   "resolution": "b'2km at nadir'",
+   "time_coverage_start": "b'2026-12-05T12:00:20Z'",
+   "time_coverage_end": "b'2026-12-05T12:09:40Z'",
+   "date_created": "b'2026-12-05T12:14:18Z'",
+   "geospatial_lat_units": "b'degrees_north'",
+   "geospatial_lon_units": "b'degrees_east'",
+   "creator_name": "b'DOC/NOAA/NESDIS/STAR > Clouds Algorithm Team, Center for Satellite Application and Research, NESDIS, NOAA, Department of Commerce'",
+   "creator_email": "b'mark.kulie@noaa.gov'",
+   "history": "b'Enterprise Cloud Height Algorithm'",
+   "summary": "b'Enterprise Cloud-top Temperature (CTT)/ Pressure (CTP)/ Height (CTH) Products'",
+   "history_package": "b'Delivery Package v1r1'",
+   "title": "b'AHI-CHGT'",
+   "Metadata_Link": "b'AHI-CHGT_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc'",
+   "publisher_name": "b'DOC/NOAA/NESDIS > OSPO'",
+   "publisher_email": "b'espcoperations@noaa.gov'",
+   "publisher_url": "b'http://www.ospo.noaa.gov'",
+   "cdm_data_type": "b'Full Disk'",
+   "Timeline_ID": "b'N/A'",
+   "geospatial_bounds": "b'POLYGON((59.478214 81.05103, -138.07822 81.05103, -138.07822 -81.05103, 59.478214 -81.05103))'",
+   "_NCProperties": "b'version=2,netcdf=4.7.0,hdf5=1.10.5,'",
+   "id": "b'1d941f56-2e48-409d-b86c-08320d8d1841'",
+   "ACHA_Chn_Used": "b'110_120_133'"
+  },
+  "datasets": {
+   "AchaMode": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Acha Mode'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "AttemptFailRetrPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Retrieval attempted and failed'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "CldHgtFlag": {
+    "shape": [
+     5500,
+     5500,
+     5
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200,
+     5
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0,
+      2
+     ],
+     "long_name": "b'Cloud Height Parameter Quality Indicator'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CldHgtFlgCnst": {
+    "shape": [
+     5
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.         5'",
+     "_Netcdf4Dimid": 2
+    }
+   },
+   "CldOptDpth": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Optical Depth'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      20.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CldOptDpthAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      3
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Optical Depth'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      20.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CldTopEmss": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Emissivity'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CldTopHght": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Height'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      -300.0,
+      20000.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "CldTopHghtAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      3
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Top Height'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      -300.0,
+      20000.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "CldTopPres": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Pressure'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1100.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "CldTopPresAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      3
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Top Pressure'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1100.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "CldTopPresLow": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Pressure Low'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1100.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "CldTopTemp": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Temperature'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      180.0,
+      340.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "CldTopTempAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      3
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Top Temperature'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      180.0,
+      340.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "CldTopTempLow": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Temperature Low'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      180.0,
+      340.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "CloudHgtQF": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Height Quality Flag'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      4
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudHgtQFAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      3
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Height Quality Flag'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Columns": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 0
+    }
+   },
+   "Cost": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cost'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1000.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "DayTimePixPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of daytime pixels'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "InverFlag": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Inversion Flag'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Latitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_north'",
+     "valid_range": [
+      -90.0,
+      90.0
+     ],
+     "comments": "b'Pixel latitude in field Latitude (degree)'"
+    }
+   },
+   "Latitude_Pc": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Parallax corrected Latitude'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Degree'"
+    }
+   },
+   "Longitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Longitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_east'",
+     "valid_range": [
+      -180.0,
+      180.0
+     ],
+     "comments": "b'Pixel longitude in field Longitude (degree)'"
+    }
+   },
+   "Longitude_Pc": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Parallax_corrected_Longitude'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Degree'"
+    }
+   },
+   "MarginalRetrPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Marginally successful retrieval'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "MaxCldTopHeight": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Maximum of cloud top Height'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "MaxCldTopPres": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Maximum of cloud top pressure'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "MaxCldTopTemp": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Maximum of cloud top temperature'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MeanCldTopHeight": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Mean of cloud top Height'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "MeanCldTopPres": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Mean of cloud top pressure'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "MeanCldTopTemp": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Mean of cloud top temperature'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MinCldTopHeight": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Minimum of cloud top Height'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "MinCldTopPres": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Minimum of cloud top pressure'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "MinCldTopTemp": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Minimum of cloud top temperature'",
+     "_FillValue": [
+      340.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "NightTimePixPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of nighttime pixels'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "NoRetrAttemptPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'No retrieval attempted'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "NumOfQualityFlag": {
+    "shape": [],
+    "dtype": "int8",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Number of quality flag'",
+     "_FillValue": [
+      -128
+     ],
+     "units": "b'1'"
+    }
+   },
+   "PcError": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Pressure Error'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1000.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "ProcOrder": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Processing_Order'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      4
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Rows": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 1
+    }
+   },
+   "Shadow_Mask": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Shadow Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "StartColumn": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start column index'",
+     "units": "b'1'"
+    }
+   },
+   "StartRow": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start row index'",
+     "units": "b'1'"
+    }
+   },
+   "StdDevCldTopHeight": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Std Dev of cloud top Height'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "StdDevCldTopPres": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Std Dev of cloud top pressure'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'hPa'"
+    }
+   },
+   "StdDevCldTopTemp": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Std Dev of cloud top temperature'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "TcError": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Temperature Error'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "TerminatorPixPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of terminator pixels'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "TotalCloudPixel": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Total Number of detected cloud pixels'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "ValidRetrPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Fully successful retrieval'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "ZcError": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Top Height Error'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      10000.0
+     ],
+     "units": "b'Meter'"
+    }
+   },
+   "granule_level_quality_flag": {
+    "shape": [],
+    "dtype": "int64",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Cloud Height Granule Level Degradation Quality Flag'",
+     "flag_masks": [
+      0,
+      1,
+      63
+     ],
+     "flag_meanings": "b'Missing_Channel_Degradation Missing_Ancillary_SST_Degradation Complete_IR_Failure'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ],
+     "valid_range": [
+      0,
+      63
+     ]
+    }
+   },
+   "x": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 3
+    }
+   },
+   "y": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 4
+    }
+   }
+  }
+ },
+ "AHI-CMSK": {
+  "attrs": {
+   "Conventions": "b'CF-1.6'",
+   "Metadata_Conventions": "b'CF-1.6, Unidata Dataset Discovery v1.0'",
+   "standard_name_vocabulary": "b'CF Standard Name Table v76'",
+   "institution": "b'DOC/NOAA/NESDIS/OSPO > Office of Satellite and Product Operations, NESDIS, NOAA, U.S. Department of Commerce'",
+   "naming_authority": "b'gov.noaa.nesdis.nccf'",
+   "processing_level": "b'NOAA Level 2'",
+   "production_site": "b'N/A'",
+   "production_environment": "b'N/A'",
+   "sensor_band_identifier": "b'03,04,05,07,09,11,14,15'",
+   "sensor_band_central_radiation_wavelength": "b'0.63um,0.86um,1.61um,3.8um,6.9um,8.95um,11.2um,12.4um'",
+   "satellite_name": "b'Himawari-9'",
+   "instrument_name": "b'AHI'",
+   "project": "b'NESDIS Common Cloud Framework'",
+   "references": "b'N/A'",
+   "resolution": "b'2km at nadir'",
+   "time_coverage_start": "b'2026-12-05T12:00:20Z'",
+   "time_coverage_end": "b'2026-12-05T12:09:40Z'",
+   "date_created": "b'2026-12-05T12:14:18Z'",
+   "geospatial_lat_units": "b'degrees_north'",
+   "geospatial_lon_units": "b'degrees_east'",
+   "creator_name": "b'DOC/NOAA/NESDIS/STAR > Clouds Algorithm Team, Center for Satellite Application and Research, NESDIS, NOAA, Department of Commerce'",
+   "creator_email": "b'mark.kulie@noaa.gov'",
+   "history": "b'Enterprise Cloud Mask Algorithm'",
+   "summary": "b'Enterprise (Bayesian) Cloud Mask Product'",
+   "history_package": "b'Delivery Package v1r1'",
+   "title": "b'AHI-CMSK'",
+   "Metadata_Link": "b'AHI-CMSK_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc'",
+   "publisher_name": "b'DOC/NOAA/NESDIS > OSPO'",
+   "publisher_email": "b'espcoperations@noaa.gov'",
+   "publisher_url": "b'http://www.ospo.noaa.gov'",
+   "cdm_data_type": "b'Full Disk'",
+   "Timeline_ID": "b'N/A'",
+   "geospatial_bounds": "b'POLYGON((59.478214 81.05103, -138.07822 81.05103, -138.07822 -81.05103, 59.478214 -81.05103))'",
+   "ECM_LUT_NAME": "b'v2.0/ecm2_abhi_ops_global_opt.nc'",
+   "ECM_PRIOR_NAME": "b'v2.0/nb_cloud_mask_modis_prior_10312018.nc'",
+   "_NCProperties": "b'version=2,netcdf=4.7.0,hdf5=1.10.5,'",
+   "id": "b'2a22cc8e-ad45-4a80-92b0-fa5d0334fa25'"
+  },
+  "datasets": {
+   "CldMaskPkedCnst": {
+    "shape": [
+     7
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.         7'",
+     "_Netcdf4Dimid": 3
+    }
+   },
+   "Clear": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of Pixels that passed no test for cloud and failed a test for spatial heterogeneity'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "ClearProbClear": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of Clear and Probably Clear'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "CloudMask": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'",
+     "flag_values": [
+      0,
+      1,
+      2,
+      3
+     ],
+     "flag_meanings": "b'clear probably_clear probably_cloudy cloudy'"
+    }
+   },
+   "CloudMaskBinary": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Mask Binary'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudMaskBinaryAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      6,
+      5
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Mask Binary'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudMaskPacked": {
+    "shape": [
+     5500,
+     5500,
+     7
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200,
+     7
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0,
+      3
+     ],
+     "long_name": "b'Diagnostic Cloud Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      -128,
+      127
+     ],
+     "units": "b'1'",
+     "ECM_test_bit_order": "b'bt11_btd3811_logbt11std_day,bt11_btd3811_logbt11std_night,bt11_refl065,btd11clr_btd1112_btd8511,btd3811_night,btd8511,btd8511_btd1112_btd1110,btdclr11_logbt11std,dbtd3811clr_day,dbtd3811clr_night,drefl065min3x3,drefl065minsub,etropo11_btd8511_logbt11std,etropo11_emiss3811_night,etropo11_logbt11std,etropo11_ndsi,fmft,fmft_night,logbt11std,refl138,refrat086065,refrat138065'"
+    }
+   },
+   "CloudMaskPackedConstant": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Cloud Mask Packed Constant'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudMaskQualFlag": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Mask Quality Flag'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      6
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudMaskQualFlagAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      6,
+      5
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Mask Quality Flag'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      6
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudProbability": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Probability'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Cloudy": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of Pixels that passed a test for cloud and failed a test for cloud edge'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "ClrSkyOBS_RTM": {
+    "shape": [
+     5,
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     5,
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      4,
+      1,
+      0
+     ],
+     "long_name": "b'RTM observation - RTM for Clear Sky IR Channels 07,RTM observation - RTM for Clear Sky IR Channels 09,RTM observation - RTM for Clear Sky IR Channels 11,RTM observation - RTM for Clear Sky IR Channels 14,RTM observation - RTM for Clear Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "Columns": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 0
+    }
+   },
+   "Dust_Mask": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Dust Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Fire_Mask": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Fire Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'"
+    }
+   },
+   "FlagConst": {
+    "shape": [
+     33
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.        33'",
+     "_Netcdf4Dimid": 2
+    }
+   },
+   "IceCloudProbability": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Ice Cloud Probability'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Latitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_north'",
+     "valid_range": [
+      -90.0,
+      90.0
+     ],
+     "comments": "b'Pixel latitude in field Latitude (degree)'"
+    }
+   },
+   "Longitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Longitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_east'",
+     "valid_range": [
+      -180.0,
+      180.0
+     ],
+     "comments": "b'Pixel longitude in field Longitude (degree)'"
+    }
+   },
+   "MaxAllSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Maximum observation - RTM for All Sky IR Channels 07,Maximum observation - RTM for All Sky IR Channels 09,Maximum observation - RTM for All Sky IR Channels 11,Maximum observation - RTM for All Sky IR Channels 14,Maximum observation - RTM for All Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MaxClrSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Maximum observation - RTM for Clear Sky IR Channels 07,Maximum observation - RTM for Clear Sky IR Channels 09,Maximum observation - RTM for Clear Sky IR Channels 11,Maximum observation - RTM for Clear Sky IR Channels 14,Maximum observation - RTM for Clear Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MeanAllSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Mean observation - RTM for All Sky IR Channels 07,Mean observation - RTM for All Sky IR Channels 09,Mean observation - RTM for All Sky IR Channels 11,Mean observation - RTM for All Sky IR Channels 14,Mean observation - RTM for All Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MeanClrSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Mean observation - RTM for Clear Sky IR Channels 07,Mean observation - RTM for Clear Sky IR Channels 09,Mean observation - RTM for Clear Sky IR Channels 11,Mean observation - RTM for Clear Sky IR Channels 14,Mean observation - RTM for Clear Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MinAllSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Minimum observation - RTM for All Sky IR Channels 07,Minimum observation - RTM for All Sky IR Channels 09,Minimum observation - RTM for All Sky IR Channels 11,Minimum observation - RTM for All Sky IR Channels 14,Minimum observation - RTM for All Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "MinClrSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Minimum observation - RTM for Clear Sky IR Channels 07,Minimum observation - RTM for Clear Sky IR Channels 09,Minimum observation - RTM for Clear Sky IR Channels 11,Minimum observation - RTM for Clear Sky IR Channels 14,Minimum observation - RTM for Clear Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "PhaseUncertainty": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Uncertainty in cloud phase'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      1.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "ProbClear": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of Pixels that passed no test for cloud and passed tests for spatial heterogeneity'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "ProbCloudy": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of Pixels that passed a test for cloud and passed a test for cloud edge'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "RTM_Channels": {
+    "shape": [
+     5
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.         5'",
+     "_Netcdf4Dimid": 4
+    }
+   },
+   "Rows": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 1
+    }
+   },
+   "Smoke_Mask": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Smoke Mask'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      3
+     ],
+     "units": "b'1'"
+    }
+   },
+   "StartColumn": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start column index'",
+     "units": "b'1'"
+    }
+   },
+   "StartRow": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start row index'",
+     "units": "b'1'"
+    }
+   },
+   "StdDevAllSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Std Dev observation - RTM for All Sky IR Channels 07,Std Dev observation - RTM for All Sky IR Channels 09,Std Dev observation - RTM for All Sky IR Channels 11,Std Dev observation - RTM for All Sky IR Channels 14,Std Dev observation - RTM for All Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "StdDevClrSkyOBS_RTM": {
+    "shape": [
+     5
+    ],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Std Dev observation - RTM for Clear Sky IR Channels 07,Std Dev observation - RTM for Clear Sky IR Channels 09,Std Dev observation - RTM for Clear Sky IR Channels 11,Std Dev observation - RTM for Clear Sky IR Channels 14,Std Dev observation - RTM for Clear Sky IR Channels 15'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'Kelvin'"
+    }
+   },
+   "TerminatorPixPercent": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of terminator pixels'",
+     "_FillValue": [
+      -999.0
+     ],
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "units": "b'%'"
+    }
+   },
+   "TotalCloudMaskPixel": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Total Number of Cloud Mask Pixels'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "TotalPixel": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Total Number of Pixels'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "granule_level_quality_flag": {
+    "shape": [],
+    "dtype": "int64",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Cloud Mask Granule Level Degradation Quality Flag'",
+     "flag_masks": [
+      0,
+      1,
+      63
+     ],
+     "flag_meanings": "b'Missing_Channel_Degradation Missing_Ancillary_SST_Degradation Complete_IR_Failure'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ],
+     "valid_range": [
+      0,
+      63
+     ]
+    }
+   },
+   "x": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 5
+    }
+   },
+   "y": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 6
+    }
+   }
+  }
+ },
+ "AHI-CPHS": {
+  "attrs": {
+   "Conventions": "b'CF-1.6'",
+   "Metadata_Conventions": "b'CF-1.6, Unidata Dataset Discovery v1.0'",
+   "standard_name_vocabulary": "b'CF Standard Name Table v76'",
+   "institution": "b'DOC/NOAA/NESDIS/OSPO > Office of Satellite and Product Operations, NESDIS, NOAA, U.S. Department of Commerce'",
+   "naming_authority": "b'gov.noaa.nesdis.nccf'",
+   "processing_level": "b'NOAA Level 2'",
+   "production_site": "b'N/A'",
+   "production_environment": "b'N/A'",
+   "sensor_band_identifier": "b'09,10,11,13,14,15,16'",
+   "sensor_band_central_radiation_wavelength": "b'6.9um,7.3um,8.95um,10.4um,11.2m,12.4um,13.3um'",
+   "satellite_name": "b'Himawari-9'",
+   "instrument_name": "b'AHI'",
+   "project": "b'NESDIS Common Cloud Framework'",
+   "references": "b'N/A'",
+   "resolution": "b'2km at nadir'",
+   "time_coverage_start": "b'2026-12-05T12:00:20Z'",
+   "time_coverage_end": "b'2026-12-05T12:09:40Z'",
+   "date_created": "b'2026-12-05T12:14:18Z'",
+   "geospatial_lat_units": "b'degrees_north'",
+   "geospatial_lon_units": "b'degrees_east'",
+   "creator_name": "b'DOC/NOAA/NESDIS/STAR > Clouds Algorithm Team, Center for Satellite Application and Research, NESDIS, NOAA, Department of Commerce'",
+   "creator_email": "b'michael.pavolonis@noaa.gov'",
+   "history": "b'Enterprise Cloud Phase and Type Algorithm'",
+   "summary": "b'Enterprise Cloud Phase and Type Product'",
+   "history_package": "b'Delivery Package v1r1'",
+   "title": "b'AHI-CPHS'",
+   "Metadata_Link": "b'AHI-CPHS_v1r1_h09_s202612051200207_e202612051209401_c202612051214187.nc'",
+   "publisher_name": "b'DOC/NOAA/NESDIS > OSPO'",
+   "publisher_email": "b'espcoperations@noaa.gov'",
+   "publisher_url": "b'http://www.ospo.noaa.gov'",
+   "cdm_data_type": "b'Full Disk'",
+   "Timeline_ID": "b'N/A'",
+   "geospatial_bounds": "b'POLYGON((59.478214 81.05103, -138.07822 81.05103, -138.07822 -81.05103, 59.478214 -81.05103))'",
+   "Phase_Mode": "b'5'",
+   "_NCProperties": "b'version=2,netcdf=4.7.0,hdf5=1.10.5,'",
+   "id": "b'800b1730-6b17-4178-a54f-5d0747b09f83'"
+  },
+  "datasets": {
+   "CloudPhase": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Phase'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      5
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudPhaseAWIPS": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      5,
+      4
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Phase'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      5
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudPhaseFlag": {
+    "shape": [
+     5500,
+     5500,
+     1
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200,
+     1
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0,
+      2
+     ],
+     "long_name": "b'Cloud Phase and Type Quality Flag'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudPhaseFlagAWIPS": {
+    "shape": [
+     5500,
+     5500,
+     1
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200,
+     1
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      5,
+      4,
+      2
+     ],
+     "grid_mapping": "b'himawari_imager_projection'",
+     "long_name": "b'Cloud Phase and Type Quality Flag'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      1
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudPhaseFlagConst": {
+    "shape": [
+     1
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.         1'",
+     "_Netcdf4Dimid": 2
+    }
+   },
+   "CloudPhasePackedConst": {
+    "shape": [
+     6
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.         6'",
+     "_Netcdf4Dimid": 3
+    }
+   },
+   "CloudType": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Cloud Type'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      0,
+      8
+     ],
+     "units": "b'1'"
+    }
+   },
+   "CloudTypePacked": {
+    "shape": [
+     5500,
+     5500,
+     6
+    ],
+    "dtype": "int8",
+    "chunks": [
+     200,
+     200,
+     6
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0,
+      3
+     ],
+     "long_name": "b'Cloud Type Diagnostic Flag'",
+     "coordinates": "b'Longitude Latitude'",
+     "_FillValue": [
+      -128
+     ],
+     "valid_range": [
+      -128,
+      127
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Columns": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 0
+    }
+   },
+   "IcePct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of all ice topped clouds'",
+     "units": "b'%'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ]
+    }
+   },
+   "Latitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Latitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_north'",
+     "valid_range": [
+      -90.0,
+      90.0
+     ],
+     "comments": "b'Pixel latitude in field Latitude (degree)'"
+    }
+   },
+   "LiquidWaterPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of liquid water cloud with an opaque cloud temperature greater than 273K'",
+     "units": "b'%'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ]
+    }
+   },
+   "Longitude": {
+    "shape": [
+     5500,
+     5500
+    ],
+    "dtype": "float32",
+    "chunks": [
+     200,
+     200
+    ],
+    "compression": "gzip",
+    "attrs": {
+     "_Netcdf4Coordinates": [
+      1,
+      0
+     ],
+     "long_name": "b'Longitude'",
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'degrees_east'",
+     "valid_range": [
+      -180.0,
+      180.0
+     ],
+     "comments": "b'Pixel longitude in field Longitude (degree)'"
+    }
+   },
+   "MixedPhasePct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of cloud high probability of containing liquid water and ice near cloud top'",
+     "units": "b'%'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ]
+    }
+   },
+   "NumberofCloudPhase": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Number of cloud phase categories'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "NumberofHighQuality": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of high quality pixels'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "NumberofLowQuality": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of low quality pixels'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ],
+     "units": "b'1'"
+    }
+   },
+   "NumberofQualFlagVals": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Number of quality flag values'",
+     "_FillValue": [
+      -999
+     ],
+     "units": "b'1'"
+    }
+   },
+   "Rows": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 1
+    }
+   },
+   "StartColumn": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start column index'",
+     "units": "b'1'"
+    }
+   },
+   "StartRow": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Start row index'",
+     "units": "b'1'"
+    }
+   },
+   "SuperCooledLiquidWaterPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of liquid water topped cloud with an opaque cloud temperature less than 273K'",
+     "units": "b'%'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ]
+    }
+   },
+   "TermPixCnt": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Terminator pixel count'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ]
+    }
+   },
+   "TerminatorPixPct": {
+    "shape": [],
+    "dtype": "float32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Percent of terminator pixels'",
+     "units": "b'1'",
+     "valid_range": [
+      0.0,
+      100.0
+     ],
+     "_FillValue": [
+      -999.0
+     ]
+    }
+   },
+   "TotPixAtpt": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Total pixel number attempted'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ]
+    }
+   },
+   "TotalCloudPixels": {
+    "shape": [],
+    "dtype": "int32",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Total number of detected cloud pixels'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ]
+    }
+   },
+   "granule_level_quality_flag": {
+    "shape": [],
+    "dtype": "int64",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "long_name": "b'Cloud Phase Granule Level Degradation Quality Flag'",
+     "flag_masks": [
+      0,
+      1,
+      63
+     ],
+     "flag_meanings": "b'Missing_Channel_Degradation Missing_Ancillary_SST_Degradation Complete_IR_Failure'",
+     "units": "b'1'",
+     "_FillValue": [
+      -999
+     ],
+     "valid_range": [
+      0,
+      63
+     ]
+    }
+   },
+   "x": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 4
+    }
+   },
+   "y": {
+    "shape": [
+     5500
+    ],
+    "dtype": ">f4",
+    "chunks": null,
+    "compression": null,
+    "attrs": {
+     "CLASS": "b'DIMENSION_SCALE'",
+     "NAME": "b'This is a netCDF dimension but not a netCDF variable.      5500'",
+     "_Netcdf4Dimid": 5
+    }
+   }
+  }
+ },
+ "subset": {
+  "AHI-CHGT": {
+   "top_level": [
+    "Columns",
+    "Rows",
+    "CldHgtFlgCnst",
+    "x",
+    "y",
+    "StartRow",
+    "StartColumn",
+    "Latitude",
+    "Longitude",
+    "AchaMode",
+    "NumOfQualityFlag",
+    "Shadow_Mask",
+    "Latitude_Pc",
+    "Longitude_Pc",
+    "CldTopTemp",
+    "CldTopTempLow",
+    "CldTopPres",
+    "CldTopPresLow",
+    "CldTopHght",
+    "CldTopEmss",
+    "CldOptDpth",
+    "CloudHgtQF",
+    "CldHgtFlag",
+    "ProcOrder",
+    "Cost",
+    "InverFlag",
+    "TcError",
+    "PcError",
+    "ZcError",
+    "NightTimePixPct",
+    "TerminatorPixPct",
+    "DayTimePixPct",
+    "TotalCloudPixel",
+    "MinCldTopTemp",
+    "MaxCldTopTemp",
+    "MeanCldTopTemp",
+    "StdDevCldTopTemp",
+    "MinCldTopPres",
+    "MaxCldTopPres",
+    "MeanCldTopPres",
+    "StdDevCldTopPres",
+    "MinCldTopHeight",
+    "MaxCldTopHeight",
+    "MeanCldTopHeight",
+    "StdDevCldTopHeight",
+    "ValidRetrPct",
+    "MarginalRetrPct",
+    "AttemptFailRetrPct",
+    "NoRetrAttemptPct",
+    "granule_level_quality_flag",
+    "CldOptDpthAWIPS",
+    "CldTopHghtAWIPS",
+    "CldTopTempAWIPS",
+    "CldTopPresAWIPS",
+    "CloudHgtQFAWIPS"
+   ],
+   "total_MB": 1.0,
+   "seconds": 0.1
+  },
+  "AHI-CMSK": {
+   "top_level": [
+    "Columns",
+    "Rows",
+    "FlagConst",
+    "CldMaskPkedCnst",
+    "RTM_Channels",
+    "x",
+    "y",
+    "StartRow",
+    "StartColumn",
+    "Latitude",
+    "Longitude",
+    "CloudMask",
+    "CloudMaskBinary",
+    "CloudMaskQualFlag",
+    "CloudMaskPackedConstant",
+    "CloudMaskPacked",
+    "granule_level_quality_flag",
+    "Smoke_Mask",
+    "Fire_Mask",
+    "Dust_Mask",
+    "CloudProbability",
+    "ClearProbClear",
+    "Cloudy",
+    "ProbCloudy",
+    "ProbClear",
+    "Clear",
+    "TotalPixel",
+    "TerminatorPixPercent",
+    "TotalCloudMaskPixel",
+    "ClrSkyOBS_RTM",
+    "MinClrSkyOBS_RTM",
+    "MaxClrSkyOBS_RTM",
+    "MeanClrSkyOBS_RTM",
+    "StdDevClrSkyOBS_RTM",
+    "MinAllSkyOBS_RTM",
+    "MaxAllSkyOBS_RTM",
+    "MeanAllSkyOBS_RTM",
+    "StdDevAllSkyOBS_RTM",
+    "PhaseUncertainty",
+    "IceCloudProbability",
+    "CloudMaskBinaryAWIPS",
+    "CloudMaskQualFlagAWIPS"
+   ],
+   "total_MB": 1.0,
+   "seconds": 0.1
+  },
+  "AHI-CPHS": {
+   "top_level": [
+    "Columns",
+    "Rows",
+    "CloudPhaseFlagConst",
+    "CloudPhasePackedConst",
+    "x",
+    "y",
+    "StartRow",
+    "StartColumn",
+    "Latitude",
+    "Longitude",
+    "CloudPhase",
+    "CloudPhaseFlag",
+    "CloudType",
+    "CloudTypePacked",
+    "IcePct",
+    "LiquidWaterPct",
+    "MixedPhasePct",
+    "NumberofCloudPhase",
+    "NumberofHighQuality",
+    "NumberofLowQuality",
+    "NumberofQualFlagVals",
+    "SuperCooledLiquidWaterPct",
+    "TermPixCnt",
+    "TerminatorPixPct",
+    "TotPixAtpt",
+    "TotalCloudPixels",
+    "granule_level_quality_flag",
+    "CloudPhaseAWIPS",
+    "CloudPhaseFlagAWIPS"
+   ],
+   "total_MB": 1.0,
+   "seconds": 0.1
+  }
+ },
  "stations": {
-  "https://codis.cwa.gov.tw/robots.txt": {
-   "status": 404,
-   "type": "text/html; charset=UTF-8",
-   "body": ""
-  },
-  "https://ci.taiwan.gov.tw/robots.txt": {
-   "error": "SSLError(MaxRetryError(\"HTTPSConnectionPool(host='ci.taiwan.gov.tw', port=443): Max retries exceeded with url: /robots.txt (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAI"
-  },
-  "https://sta.ci.taiwan.gov.tw/robots.txt": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /robots.txt (Caused by SSLError(SSLCertVerificationError(1, \"[SSL: CERTIFICATE_VERI"
-  },
-  "https://sta.ci.taiwan.gov.tw/": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: / (Caused by SSLError(SSLCertVerificationError(1, \"[SSL: CERTIFICATE_VERIFY_FAILED]"
-  },
-  "https://sta.colife.org.tw/robots.txt": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;robots.txt] is not available</p><p><b>Description</b> The origin server did not find a cu"
-  },
-  "https://sta.colife.org.tw/": {
+  "https://codis.cwa.gov.tw/": {
    "status": 200,
-   "type": "text/html;charset=UTF-8",
-   "body": "\n\n\n<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <title>Apache Tomcat/9.0.124</title>\n        <link href=\"favicon.ico\" rel=\"icon\" type=\"image/x-icon\" />\n        <link href=\"tomcat.css\" rel=\"stylesheet\" type=\"text/css\" />\n    </head>\n\n    <body>\n        <div id=\"wrapper\">\n            <div id=\"navigation\" class=\"curved container\">\n                <span id=\"nav-home\"><a href=\"https://tomcat.apache.org/\">Home</a></span>\n                <span id=\"nav-hosts\"><a href=\"/docs/\">Documentation</a></span>\n                <span id=\"nav-config\"><a href=\"/docs/config/\">"
+   "type": "text/html; charset=UTF-8",
+   "body": "<!DOCTYPE html>\n<html lang=\"zh-TW\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <!--<link rel=\"shortcut icon\" type=\"image/png\" href=\"/favicon.ico\"/>-->\n    <link rel=\"shortcut icon\" href=\"data:image/x-icon;,\" type=\"image/x-icon\" />\n    <title>CODiS 氣候觀測資料查詢服務</title>\n    <link rel=\"stylesheet\" href=\"https://codis.cwa.gov.tw/Packages/bootstrap/css/bootstrap.min.css?06231715\">\n<link rel=\"stylesheet\" href=\"https://codis.cwa.gov.tw/Packages/fontawesome/css/all.min.css?062"
   },
-  "https://sta.ci.taiwan.gov.tw/STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLC"
+  "https://codis.cwa.gov.tw/StationData": {
+   "status": 200,
+   "type": "text/html; charset=UTF-8",
+   "body": "<!DOCTYPE html>\n<html lang=\"zh-TW\">\n\n<head>\n    <meta charset=\"utf-8\">\n    <meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <!--<link rel=\"shortcut icon\" type=\"image/png\" href=\"/favicon.ico\"/>-->\n    <link rel=\"shortcut icon\" href=\"data:image/x-icon;,\" type=\"image/x-icon\" />\n    <title>CODiS 氣候觀測資料查詢服務</title>\n    <link rel=\"stylesheet\" href=\"https://codis.cwa.gov.tw/Packages/bootstrap/css/bootstrap.min.css?06231715\">\n<link rel=\"stylesheet\" href=\"https://codis.cwa.gov.tw/Packages/fontawesome/css/all.min.css?062"
   },
-  "https://sta.colife.org.tw/STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Weather_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin "
-  },
-  "https://sta.ci.taiwan.gov.tw/STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLErr"
-  },
-  "https://sta.colife.org.tw/STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_WeatherStation_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The "
-  },
-  "https://sta.ci.taiwan.gov.tw/STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError("
-  },
-  "https://sta.colife.org.tw/STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Meteorology_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The ori"
-  },
-  "https://sta.ci.taiwan.gov.tw/STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLCert"
-  },
-  "https://sta.colife.org.tw/STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Rain_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin ser"
-  },
-  "https://sta.ci.taiwan.gov.tw/STA_Weather/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Weather/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLCert"
-  },
-  "https://sta.colife.org.tw/STA_Weather/v1.0/Things?$top=2&$select=name,properties": {
+  "https://sta.colife.org.tw/STA_Weather/v1.0/Things?$filter=name eq 'C2H950'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)": {
    "status": 200,
    "type": "application/json;charset=UTF-8",
-   "body": "{\"@iot.count\":718,\"value\":[{\"name\":\"C0T9B0\",\"properties\":{\"Type\":\"自動氣象站\",\"TownName\":\"秀林鄉\",\"authority\":\"中央氣象署\",\"stationID\":\"C0T9B0\",\"CountyName\":\"花蓮縣\",\"stationName\":\"水源\"}},{\"name\":\"C0O950\",\"properties\":{\"Type\":\"自動氣象站\",\"TownName\":\"安南區\",\"authority\":\"中央氣象署\",\"stationID\":\"C0O950\",\"CountyName\":\"臺南市\",\"stationName\":\"安南\"}}],\"@iot.nextLink\":\"https://sta.colife.org.tw/STA_Weather/v1.0/Things?$top=2&$skip=2&$select=name,properties&$orderby=%40iot.id+asc&$skipFilter=%28%40iot.id+gt+2%29\"}"
+   "body": "{\"@iot.count\":1,\"value\":[{\"@iot.selfLink\":\"https://sta.colife.org.tw/STA_Weather/v1.0/Things(648)\",\"@iot.id\":648,\"description\":\"現在天氣觀測報告\",\"name\":\"C2H950\",\"properties\":{\"Type\":\"現在天氣觀測報告\",\"TownName\":\"中寮鄉\",\"authority\":\"中央氣象署\",\"stationID\":\"C2H950\",\"CountyName\":\"南投縣\",\"stationName\":\"中寮\",\"StationAltitude\":\"192\"},\"Datastreams@iot.count\":20,\"Datastreams\":[{\"name\":\"Weather\",\"description\":\"天氣現象\",\"unitOfMeasurement\":{\"name\":\"NA\",\"symbol\":\"NA\",\"definition\":\"NA\"},\"phenomenonTime\":\"2026-12-05T04:10:00Z/2026-12-06T12:10:00Z\"},{\"name\":\"DailyExtremeHighAirTemperature\",\"description\":\"當日最高溫\",\"unitOfMeasurement\":{"
   },
-  "https://sta.ci.taiwan.gov.tw/STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSL"
+  "https://sta.colife.org.tw/STA_Weather/v1.0/Things?$filter=name eq '467530'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)": {
+   "status": 200,
+   "type": "application/json;charset=UTF-8",
+   "body": "{\"@iot.count\":1,\"value\":[{\"@iot.selfLink\":\"https://sta.colife.org.tw/STA_Weather/v1.0/Things(531)\",\"@iot.id\":531,\"description\":\"現在天氣觀測報告\",\"name\":\"467530\",\"properties\":{\"Type\":\"現在天氣觀測報告\",\"TownName\":\"阿里山鄉\",\"authority\":\"中央氣象署\",\"stationID\":\"467530\",\"CountyName\":\"嘉義縣\",\"stationName\":\"阿里山\",\"StationAltitude\":\"2413.4\"},\"Datastreams@iot.count\":20,\"Datastreams\":[{\"name\":\"Weather\",\"description\":\"天氣現象\",\"unitOfMeasurement\":{\"name\":\"NA\",\"symbol\":\"NA\",\"definition\":\"NA\"},\"phenomenonTime\":\"2026-12-05T04:10:00Z/2026-12-06T12:10:00Z\"},{\"name\":\"DailyExtremeHighAirTemperature\",\"description\":\"當日最高溫\",\"unitOfMeasureme"
   },
-  "https://sta.colife.org.tw/STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_CWA_Weather&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin"
-  },
-  "https://sta.ci.taiwan.gov.tw/STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties": {
-   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLC"
-  },
-  "https://sta.colife.org.tw/STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties": {
-   "status": 404,
-   "type": "text/html;charset=utf-8",
-   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_WeatherObs&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin "
+  "https://sta.colife.org.tw/STA_Weather/v1.0/Things?$filter=name eq 'C0UB90'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)": {
+   "status": 200,
+   "type": "application/json;charset=UTF-8",
+   "body": "{\"@iot.count\":0,\"value\":[]}"
   }
  }
 }
