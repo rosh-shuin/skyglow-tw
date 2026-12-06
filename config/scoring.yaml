@@ -150,4 +150,33 @@ learning:
   frames_full_days: 30          # 超過 30 天、未經人工確認的事件窗，每支鏡頭只留 3 張關鍵影像
   thumb_days: 14                # 加密縮圖保留天數（只有設定 SKYGLOW_VIEW_KEY 才會產生）
   obs_days: 14                  # 氣象署測站觀測保留天數（只用來算當下的背景特徵）
+  obs_pair_days: 400            # 雲海點上下測站的整點觀測保留天數（短時機率模型的訓練資料，skyglow.nowcast）
   backups_keep: 7
+
+# 短時雲海機率（skyglow.nowcast）：每個雲海、琉璃光點接下來 1-24 小時，每小時「腳下有雲海」的機率
+nowcast:
+  model: dwd_icon_seamless      # 用哪個模式的預報當輸入（Open-Meteo 封存的過去各輪 + 即時這一輪）
+  sat_hours_back: 4             # 每小時執行時補讀最近幾個小時的衛星掃描
+  gapfill_days: 3               # 每晚補讀：最近幾天漏掉的衛星小時
+  gapfill_hours: 48             # 每晚最多補讀幾個小時
+  nwp_share: 0.7                # 每晚補抓過去模式各輪時，最多用掉回溯額度的這個比例
+  nwp_max_weight: 3000          # 每晚補抓過去模式各輪的加權呼叫上限
+  nwp_backfill_days: 45         # 補抓多久以前的模式各輪（只補到有測站真值的期間）
+  keep_pred_days: 30
+  sat:                          # Himawari-9 雲產品（NOAA 放在 AWS 的公開資料）
+    r_in_km: 10                 # 內圈半徑
+    r_out_km: 30                # 外環
+    margin_m: 150               # 雲頂比觀測點低這麼多才算「腳下」
+    high_m: 1500                # 雲頂比觀測點高這麼多以上算「高雲」（衛星看不到底下）
+  model:
+    leads: 24
+    folds: 5                    # 依日期切成連續 5 段，輪流拿一段當沒看過的日子來驗證
+    l2: 1.0
+    lag_h: 5.5                  # 模式一輪從起報到可以用的時間（ICON 實測 3.4-5.1 小時）
+    down_rh: 97                 # 真值：下方測站濕度 ≥ 97%（在雲裡）
+    up_rh: 80                   # 上方測站濕度 ≤ 80%（在雲外）
+    rh_gap: 15                  # 而且上下差至少 15 個百分點
+    chronic: 0.35               # 下方測站超過 35% 的小時都在「雲裡」：這組測站不當真值
+    min_days: 7                 # 少於 7 天的資料不訓練
+    hit_p: 0.5                  # 「說會有」的門檻：機率 ≥ 50%
+

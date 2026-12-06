@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 NOW = "2026-11-28T09:17:00+08:00"
 
 
+class _Offline:
+    def get(self, *a, **k):
+        raise RuntimeError("no network in tests")
+
+    head = get
+
+
 @pytest.fixture(autouse=True)
 def _report_dir(tmp_path, monkeypatch):
     """Run-report pieces go to the test's own folder, never into the CI job's report or its summary page."""
@@ -35,6 +42,8 @@ def env(tmp_path, monkeypatch):
         clock["t"] += s
     defaults = om.Budget.__init__.__defaults__
     monkeypatch.setattr(om.Budget.__init__, "__defaults__", (sleep, lambda: clock["t"]) + defaults[2:])
+    # the satellite reader (skyglow.nowcast) talks to AWS with its own session: no network in tests
+    monkeypatch.setattr("skyglow.nowcast.run.session", lambda: _Offline())
     for var in ("GITHUB_REPOSITORY", "GITHUB_TOKEN", "GH_TOKEN", "SKYGLOW_VIEW_KEY", "CWA_API_KEY", "METEOBLUE_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path

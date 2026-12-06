@@ -95,6 +95,8 @@ def test_nightly_replays_first_then_reports_days_and_quota(settings, conn, monke
     """The nightly (and the backfill workflow, which runs it on demand) replays before it labels and learns; its
     run report lists each day added, what is still missing and when the next day fits, and the quota sections."""
     monkeypatch.setattr(backfill, "backfill_day", _stand_in([]))
+    # the short-range model's own backfill (tests/test_nowcast.py) would spend calls of the same budget
+    monkeypatch.setattr("skyglow.nowcast.run.nightly", lambda ctx, log=print: {})
     ctx = pipeline.Context(settings, conn, timeutil.parse_iso(NOW), RecordedTransport())
     start = timeutil.now_ts()
     pipeline.nightly(ctx, days_back=5, max_days=2)

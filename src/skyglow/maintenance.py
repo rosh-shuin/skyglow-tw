@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import db
 from .ingest import openmeteo as om
 
 
@@ -70,6 +71,20 @@ def prune(conn, settings, now: int) -> dict:
         n_frames += 1
     n_thumbs = conn.execute("DELETE FROM thumb WHERE ts<?",
                             (now - int(learn.get("thumb_days", 14)) * 86400,)).rowcount
-    n_obs = conn.execute("DELETE FROM obs WHERE ts<?", (now - int(learn.get("obs_days", 14)) * 86400,)).rowcount
+    # Station observations: kept obs_days, except the stations that bracket a cloud-sea spot, whose hourly records the
+    # short-range model learns from (skyglow.nowcast): those keep their on-the-hour records for obs_pair_days.
+    old = now - int(learn.get("obs_days", 14)) * 86400
+    picks = (db.loads(db.get_meta(conn, "cwa_obs_status", "") or "null") or {}).get("sites") or {}
+    pairs = sorted({roles[r]["id"] for roles in picks.values() for r in ("up", "down", "up_m", "down_m")
+                    if isinstance(roles.get(r), dict) and roles[r].get("id")})
+    marks = ",".join("?" * len(pairs))
+    if pairs:
+        n_obs = conn.execute(f"DELETE FROM obs WHERE ts<? AND station_id NOT IN ({marks})", (old, *pairs)).rowcount
+        n_obs += conn.execute(f"DELETE FROM obs WHERE ts<? AND station_id IN ({marks}) AND ts % 3600 != 0",
+                              (old, *pairs)).rowcount
+        n_obs += conn.execute("DELETE FROM obs WHERE ts<?",
+                              (now - int(learn.get("obs_pair_days", 400)) * 86400,)).rowcount
+    else:
+        n_obs = conn.execute("DELETE FROM obs WHERE ts<?", (old,)).rowcount
     conn.commit()
     return {"nwp_files": n_nwp, "frames": n_frames, "thumbs": n_thumbs, "obs": n_obs, "thinned": thinned}

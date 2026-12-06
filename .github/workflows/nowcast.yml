@@ -1,0 +1,75 @@
+# Short-range cloud-sea probabilities (skyglow.nowcast) on demand: reads the Himawari-9 satellite hours and the
+# archived model runs still missing for the last N days, retrains the per-lead model, checks it on days it has not
+# seen, and publishes (it starts the hourly run). The nightly learning does the same, a little each night.
+name: nowcast
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "How many days back (only days with station observations can be used as truth)"
+        required: false
+        default: "21"
+      sat_minutes:
+        description: "At most this many minutes reading satellite scans (about 2.5 s a scan)"
+        required: false
+        default: "45"
+      nwp_weight:
+        description: "At most this many weighted Open-Meteo calls for past model runs (shares the replay budget)"
+        required: false
+        default: "3000"
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  nowcast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:            # the same group as the hourly forecast: one job writes the state at a time
+      group: skyglow-state
+      cancel-in-progress: false
+    env:
+      PYTHONPATH: ${{ github.workspace }}/src
+      PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      SKYGLOW_VIEW_KEY: ${{ secrets.SKYGLOW_VIEW_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+      - name: Data folder
+        run: |
+          echo "SKYGLOW_HOME=$RUNNER_TEMP/skyglow" >> "$GITHUB_ENV"
+          echo "SKYGLOW_REPORT_DIR=$RUNNER_TEMP/skyglow-report" >> "$GITHUB_ENV"
+      - name: Report start
+        run: python -m skyglow.runreport start
+      - name: Restore state
+        id: pull
+        run: python -m skyglow.state pull
+      - name: Satellite hours, past model runs, training
+        id: nowcast
+        env:
+          DAYS: ${{ inputs.days || '21' }}
+          SAT_MINUTES: ${{ inputs.sat_minutes || '45' }}
+          NWP_WEIGHT: ${{ inputs.nwp_weight || '3000' }}
+        run: python -m skyglow.nowcast.run backfill --days "$DAYS" --sat-minutes "$SAT_MINUTES" --nwp-weight "$NWP_WEIGHT"
+      - name: Save state
+        id: push
+        if: always() && steps.pull.outcome == 'success'
+        run: python -m skyglow.state push
+      - name: Report
+        if: always()
+        env:
+          STEPS: "還原資料=${{ steps.pull.outcome }},回補與訓練=${{ steps.nowcast.outcome }},存回資料=${{ steps.push.outcome }}"
+        run: python -m skyglow.runreport finish --workflow nowcast --snapshot
+      - name: Publish on the web page
+        if: success()
+        run: gh workflow run hourly.yml --ref "${{ github.ref_name }}" -f force=true

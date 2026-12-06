@@ -610,6 +610,10 @@ def hourly(ctx: Context) -> Context:
         ctx.facts["predictions"] = n
         if n == 0 and wins:
             raise RuntimeError("no predictions produced")
+    with Step(ctx, "nowcast", fatal=False):   # short-range cloud-sea probabilities; never stops the forecast
+        from .nowcast import run as nowcast
+
+        ctx.facts["nowcast"] = nowcast.hourly(ctx, data)
     with Step(ctx, "capture_plan", fatal=False):
         entries = frames.plan_entries(wins, cammod.load_all(s), s.scoring["fire"], s)
         frames.write_plan(s.home, entries, now)
@@ -650,6 +654,10 @@ def nightly(ctx: Context, days_back: int | None = None, max_days: int = 0) -> Co
     with Step(ctx, "cameras", fatal=False):
         if any(c.get("capture") == "thb" for c in cammod.load_all(s)):
             db.set_meta(conn, "cameras_refresh", db.dumps(cammod.refresh(s, cammod.transport_opener(ctx.transport))))
+    with Step(ctx, "nowcast", fatal=False):   # before the replay: it takes at most nowcast.nwp_share of its budget
+        from .nowcast import run as nowcast
+
+        ctx.facts["nowcast"] = nowcast.nightly(ctx)
     with Step(ctx, "replay", fatal=False):
         ctx.facts["replay"] = rp = backfill.run(ctx, days_back, max_days)
     with Step(ctx, "label", fatal=False):

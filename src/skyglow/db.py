@@ -70,6 +70,21 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS run_log (
         run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, trigger TEXT, started_at INTEGER NOT NULL,
         finished_at INTEGER, status TEXT NOT NULL, steps TEXT, error TEXT, git_sha TEXT)""",
+    # short-range cloud-sea model (skyglow.nowcast): satellite state per spot and hour, model forecasts as published,
+    # and the probabilities issued each run
+    """CREATE TABLE IF NOT EXISTS nowcast_sat (
+        site_id TEXT NOT NULL, ts INTEGER NOT NULL, scan_ts INTEGER, n INTEGER, f_cloud REAL, f_below REAL,
+        f_level REAL, f_high REAL, f_unk REAL, gap_m REAL, r_below REAL, r_level REAL, r_high REAL, r_unk REAL,
+        state INTEGER, PRIMARY KEY (site_id, ts))""",
+    """CREATE TABLE IF NOT EXISTS nowcast_sat_hour (
+        ts INTEGER PRIMARY KEY, status TEXT NOT NULL, n_sites INTEGER, bytes INTEGER, seconds REAL, at INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS nowcast_nwp (
+        model TEXT NOT NULL, init_ts INTEGER NOT NULL, site_id TEXT NOT NULL, t0 INTEGER NOT NULL, data TEXT NOT NULL,
+        origin TEXT NOT NULL, PRIMARY KEY (model, init_ts, site_id))""",
+    """CREATE TABLE IF NOT EXISTS nowcast_pred (
+        issue_time INTEGER NOT NULL, site_id TEXT NOT NULL, target_ts INTEGER NOT NULL, lead_h INTEGER NOT NULL,
+        p REAL NOT NULL, model_version TEXT NOT NULL, PRIMARY KEY (issue_time, site_id, target_ts))""",
+    """CREATE INDEX IF NOT EXISTS ix_nowcast_pred_target ON nowcast_pred(target_ts)""",
 )
 
 

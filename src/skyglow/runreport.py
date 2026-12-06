@@ -43,7 +43,7 @@ KEEP_RUNS = 20
 REPORT_ASSET = "report-{}.json"
 QUOTA_ASSET = "quota.json"
 WORKFLOW_ZH = {"hourly": "每小時預報", "capture": "鏡頭擷取", "discover": "找鏡頭", "intake": "處理網頁送出的 Issue",
-               "test": "程式測試", "backfill": "回溯與學習"}
+               "test": "程式測試", "backfill": "回溯與學習", "nowcast": "短時雲海機率：回補與訓練"}
 STATUS_ZH = {"ok": "成功", "partial": "部分失敗", "failed": "失敗", "skipped": "略過"}
 OUTCOME_ZH = {"success": "成功", "failure": "失敗", "cancelled": "取消", "skipped": "略過", "": "未執行"}
 EVENT_ZH = {"schedule": "GitHub 排程", "workflow_dispatch": "手動或其他工作啟動", "issues": "網頁送出的 Issue",
@@ -53,7 +53,8 @@ STEP_ZH = {
     "label": "人工回報與鏡頭標註", "obs_labels": "觀測標註", "replay": "回溯", "evaluate": "驗證", "export": "輸出網頁資料",
     "cameras": "鏡頭清單", "judges": "影像判讀", "review_sheet": "抽查表", "physics": "模式權重與物理參數", "metrics": "指標",
     "baselines": "基準比較", "positive_only": "正例排名", "drift": "分數偏移", "review": "抽查", "prune": "清理",
-    "terrain": "地形資料",
+    "terrain": "地形資料", "nowcast": "短時雲海機率", "nowcast_satellite": "補讀衛星掃描",
+    "nowcast_nwp": "補抓過去的模式各輪", "nowcast_train": "訓練短時雲海機率", "nowcast_predict": "算短時雲海機率",
 }
 MODEL_ZH = {"ecmwf_ifs025": "ECMWF IFS", "ncep_gfs_seamless": "NOAA GFS", "dwd_icon_seamless": "DWD ICON"}
 GOALS = {
@@ -61,11 +62,13 @@ GOALS = {
                "下載模式預報（DWD ICON、ECMWF IFS、NOAA GFS）、光路雲量與空氣品質；未到更新時間的沿用上一輪",
                "替已結束的事件窗補實況標註（機場報文、氣象署測站、網頁抽查與鏡頭判讀）",
                "額度放得下一整天時，補過去缺的日子（每輪最多 2 天，和每晚的回溯同一套程式）",
-               "安排接下來的鏡頭擷取，更新驗證指標，輸出網頁資料"],
+               "安排接下來的鏡頭擷取，更新驗證指標，輸出網頁資料",
+               "短時雲海機率：讀最近幾小時的衛星掃描、存下這一輪模式預報，算各雲海、琉璃光點未來 1-24 小時每小時的機率"],
     "nightly": ["補齊過去 {days_back} 天缺的回推預報（有機場可比對的日出日落地點；資料庫已有的日子與地點跳過，"
                 "只抓缺的，用即時預報用剩的額度），並替補回的事件窗抓機場報文標註",
                 "重新學習鏡頭判讀器、模式權重與物理參數", "檢查各景觀的機率校準是否可以啟用或要退回",
-                "更新驗證指標、基準比較與分數偏移，清理過期資料"],
+                "更新驗證指標、基準比較與分數偏移，清理過期資料",
+                "短時雲海機率：補讀漏掉的衛星小時、補抓過去的模式各輪，重新訓練並逐提前量驗證"],
 }
 
 
@@ -476,7 +479,7 @@ def markdown(rep: dict) -> str:
         total = om.get("used_run_total", used.get("openmeteo", 0.0))
         split = f"（即時預報 {_num(run['live'])}、回溯 {_num(run['replay'])}、其他 {_num(run['other'])}）" if run else ""
         out.append(f"- Open-Meteo：本輪 {_num(total)} 次加權呼叫{split}")
-    elif rep.get("workflow") in ("hourly", "backfill"):
+    elif rep.get("workflow") in ("hourly", "backfill", "nowcast"):
         out.append("- Open-Meteo：本輪 0（這一輪沒有下載）")
     else:
         out.append("- Open-Meteo：本輪 0（這個工作不呼叫 Open-Meteo）")

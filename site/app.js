@@ -190,6 +190,25 @@ function fireCells(sp, kind) {
     el("span", { class: "wt" }, dayWord(w.date), el("small", {}, `最亮 ${hm(w.peak)}`))));
 }
 
+/* ---------- short-range cloud-sea probability (skyglow.nowcast) ---------- */
+let NC = null;   // the page's nowcast block: model, per-lead checks
+function ncLead(lead) { return NC && NC.leads ? NC.leads[String(lead)] : null; }
+function ncHit(lead) {
+  const m = ncLead(lead);
+  if (!m) return "這個提前量還沒有驗證";
+  if (!m.said) return `說會有的次數 0（驗證 ${m.n} 次）`;
+  return `說會有時實際有 ${pct(m.hit)}（${m.said} 次）`;
+}
+function ncLevel(p) { return p === null || p === undefined ? 0 : p >= 0.6 ? 3 : p >= 0.3 ? 2 : p >= 0.15 ? 1 : 0; }
+function ncSummary(sp, kind) {
+  const xs = (sp.nowcast || []).filter((x) => x.lead <= 6);
+  if (!xs.length) return null;
+  const best = xs.reduce((a, x) => (x.p > a.p ? x : a), xs[0]);
+  return el("span", { class: "nc-sum", title: `提前 ${best.lead} 小時；${ncHit(best.lead)}` },
+    el("span", { class: `chip l${ncLevel(best.p)} k-${kind}` }), "6 小時內雲海機率最高 ",
+    el("strong", {}, pct(best.p)), `（${hm(best.start)}）`);
+}
+
 function hourCells(sp, kind) {
   const days = sp.days || [];
   if (!days.length) return [el("span", { class: "nofc" }, sp.active ? "24 小時內沒有預報時段" : "地形資料還沒算好")];
@@ -198,7 +217,24 @@ function hourCells(sp, kind) {
     el("span", { class: "dl" }, dayWord(day.date)),
     day.hours.map((h) => el("span", { class: "hr" },
       el("span", { class: `chip l${level(val(h))} k-${kind}`, title: `${h.hour.replace("T", " ")} 時 ${unit(h)} ${valText(h)}` }),
-      el("small", {}, h.hour.slice(11)))))];
+      el("small", {}, h.hour.slice(11))))), ncSummary(sp, kind)];
+}
+
+function ncDetail(sp, ph) {
+  const xs = sp.nowcast || [];
+  if (!NC || !NC.available) return null;
+  if (!xs.length) return el("p", { class: "meta" }, "短時雲海機率：這一輪沒有這個點的機率（缺衛星或模式資料）。");
+  const kind = KIND[ph];
+  return el("article", { class: "event nc" },
+    el("h4", {}, ph === "GLAZE" ? "今晚每小時：腳下有雲海的機率" : "接下來每小時：腳下有雲海的機率",
+      el("em", {}, `　${hm(NC.issue)} 用當時已有的資料算`)),
+    el("div", { class: "hour-row" }, xs.map((x) => el("div", { title: `${hm(x.start)} 機率 ${pct(x.p)}；提前 ${x.lead} 小時；${ncHit(x.lead)}` },
+      el("span", { class: `chip l${ncLevel(x.p)} k-${kind}` }), hm(x.start).slice(0, 2)))),
+    el("div", { class: "scroll" }, el("table", { class: "t" },
+      el("thead", {}, el("tr", {}, el("th", {}, "時刻"), el("th", {}, "提前"), el("th", {}, "機率"),
+        el("th", { class: "l" }, "這個提前量過去的命中率"))),
+      el("tbody", {}, xs.map((x) => el("tr", {}, el("td", {}, `${dayWord(x.start.slice(0, 10))} ${hm(x.start)}`),
+        el("td", {}, `${x.lead} 小時`), el("td", {}, pct(x.p)), el("td", { class: "l" }, ncHit(x.lead))))))));
 }
 
 function detail(sp, ph) {
@@ -220,6 +256,8 @@ function detail(sp, ph) {
         comps(w.components)));
     }
   } else {
+    const nc = ncDetail(sp, ph);
+    if (nc) blocks.push(nc);
     for (const day of sp.days || []) {
       const b = day.best;
       blocks.push(el("article", { class: "event" },
@@ -272,6 +310,7 @@ function spotRow(sp, ph) {
 
 function phenomenon(d) {
   const ph = d.phenomenon;
+  NC = d.nowcast || null;
   const main = document.getElementById("main");
   const nav = el("ul", { class: "region-nav" }, (d.regions || []).map((r) =>
     el("li", {}, el("a", { href: `#r-${r.region}` }, r.region, el("small", {}, r.spots.length)))));
@@ -281,7 +320,50 @@ function phenomenon(d) {
       : el("p", { class: "meta" }, "這個分區沒有攝影點。")));
   const missing = (d.no_terrain || []).length
     ? el("p", { class: "meta" }, `地形資料還沒算好、這一輪沒有預報：${d.no_terrain.join("、")}`) : null;
-  main.replaceChildren(...[nav, keyBlock(), missing, ...regions, accuracySection(d, ph)].filter(Boolean));
+  main.replaceChildren(...[nav, keyBlock(), missing, ...regions, nowcastSection(d, ph), accuracySection(d, ph)].filter(Boolean));
+}
+
+/* ---------- short-range probability: how it is made and how each lead did ---------- */
+function nowcastSection(d, ph) {
+  const n = d.nowcast;
+  if (!n) return null;
+  const head = el("h2", { class: "section-h" }, "短時雲海機率（每小時更新）");
+  if (!n.available) {
+    return el("section", { class: "accuracy nc" }, head,
+      el("p", { class: "meta" }, "模型還在累積資料，訓練好之前這裡不顯示機率。每晚自動重新訓練。"));
+  }
+  const t = n.thresholds || {};
+  const tr = n.truth || {};
+  const pr = n.pairs || {};
+  const rows = Object.entries(n.leads || {}).map(([h, m]) => el("tr", {},
+    el("td", {}, `${h} 小時`), el("td", {}, m.n), el("td", {}, pct(m.base)),
+    el("td", {}, m.auc === null || m.auc === undefined ? "—" : Number(m.auc).toFixed(2)),
+    el("td", {}, m.auc_clim === null || m.auc_clim === undefined ? "—" : Number(m.auc_clim).toFixed(2)),
+    el("td", {}, m.bss === null || m.bss === undefined ? "—" : Number(m.bss).toFixed(2)),
+    el("td", {}, m.said), el("td", {}, m.said ? pct(m.hit) : "—"), el("td", {}, pct(m.caught))));
+  const untrusted = (pr.untrusted || []).map((x) => `${x.name}（${pct(x.wet)} 的小時下方站都在「雲裡」）`);
+  return el("section", { class: "accuracy nc" }, head,
+    el("p", { class: "meta" },
+      `每個點接下來 1–24 小時、每小時「腳下有雲海」的機率。輸入只用發布當下已有的資料：上下測站現況與最近幾小時的變化、`,
+      `Himawari-9 衛星雲頂（上空有沒有高雲、腳下看不看得到雲）、當時已發布的 ${MODEL[n.nwp_model] || n.nwp_model || ""} 預報，`,
+      `以及這個點、這個時段平常的機率。每個提前量各一個邏輯迴歸模型。`),
+    el("p", { class: "meta" },
+      `「有雲海」的判定：有人工回報或鏡頭判讀的時段用它們；其餘用上下測站——下方站濕度 ≥ ${t.down_rh}%、上方站 ≤ ${t.up_rh}%、`,
+      `相差至少 ${t.rh_gap} 個百分點。下方站超過 ${Math.round((t.chronic || 0) * 100)}% 的小時都在「雲裡」的那組測站不拿來當答案`,
+      untrusted.length ? `：${untrusted.join("、")}` : "", "。"),
+    el("p", { class: "meta" },
+      `訓練資料 ${(n.period || [])[0] ? md(n.period[0]) : "—"}～${(n.period || [])[1] ? md(n.period[1]) : "—"}，共 ${n.days} 天；`,
+      `答案 ${tr.station || 0} 筆來自測站、${tr.camera || 0} 筆鏡頭、${tr.human || 0} 筆人工，其中 ${tr.positive || 0} 筆有雲海。`,
+      `下表全部來自「模型沒看過的日子」：日期切成 ${n.folds} 段，每段用其餘幾段訓練的模型來算。`,
+      `${n.trained_at ? `最近一次訓練 ${md(n.trained_at)} ${hm(n.trained_at)}。` : ""}`),
+    el("div", { class: "scroll" }, el("table", { class: "t" },
+      el("thead", {}, el("tr", {}, el("th", {}, "提前"), el("th", {}, "驗證次數"), el("th", {}, "實際有雲海"),
+        el("th", {}, "AUC"), el("th", {}, "只看平常 AUC"), el("th", {}, "Brier 技術分數"),
+        el("th", {}, `說會有（≥${Math.round((t.hit_p || 0.5) * 100)}%）`), el("th", {}, "命中率"), el("th", {}, "抓到率"))),
+      el("tbody", {}, rows))),
+    el("p", { class: "meta" }, "AUC：0.5＝沒有鑑別力、1＝完美。Brier 技術分數：和「只看這個點這個時段平常的機率」相比，誤差少了幾成；0＝沒有比較好，負數＝更差。",
+      "命中率：模型說會有時，實際真的有的比例。抓到率：實際有雲海的時段，模型事先說會有的比例。",
+      "樣本少的時候這些數字會大幅變動。"));
 }
 
 /* ---------- accuracy ---------- */
