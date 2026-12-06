@@ -1,0 +1,47 @@
+{
+ "hours": 117,
+ "window": [
+  1419,
+  1608,
+  1723,
+  1860
+ ],
+ "label_dist": {
+  "None": 1637,
+  "0": 3308
+ },
+ "vs": {
+  "obs_station": {
+   "0|noscan": 49,
+   "0|none": 655,
+   "0|0": 1313,
+   "1|none": 30,
+   "1|0": 74,
+   "1|noscan": 2
+  },
+  "report": {
+   "0|0": 20,
+   "0|none": 18,
+   "0|noscan": 2
+  },
+  "webcam_glaze": {
+   "0|0": 16,
+   "0|none": 7,
+   "1|none": 2,
+   "1|0": 2,
+   "1|noscan": 1,
+   "0|noscan": 1
+  },
+  "webcam_sea": {
+   "1|none": 4,
+   "0|none": 6,
+   "0|0": 2
+  }
+ },
+ "timing": {
+  "n": 115,
+  "MB_per_scan": 3.7,
+  "s_per_scan": 2.36
+ },
+ "errors": []
+}
