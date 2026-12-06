@@ -73,7 +73,8 @@ def prune(conn, settings, now: int) -> dict:
                             (now - int(learn.get("thumb_days", 14)) * 86400,)).rowcount
     # Station observations: kept obs_days, except the stations that bracket a cloud-sea spot, whose hourly records the
     # short-range model learns from (skyglow.nowcast): those keep, for each station and hour, the record nearest the
-    # whole hour (what the model reads; the runs fetch at :10, :30, :50 as often as at :00) for obs_pair_days.
+    # whole hour (what the model reads; on 2026-12-06 3,771 of 12,773 station-hours had only an off-the-hour record,
+    # mostly :50) for obs_pair_days.
     old = now - int(learn.get("obs_days", 14)) * 86400
     picks = (db.loads(db.get_meta(conn, "cwa_obs_status", "") or "null") or {}).get("sites") or {}
     pairs = sorted({roles[r]["id"] for roles in picks.values() for r in ("up", "down", "up_m", "down_m")
