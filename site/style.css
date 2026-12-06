@@ -371,3 +371,4 @@ button.link { background: none; color: inherit; padding: 0 4px; text-decoration:
 .spot .nc-sum strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .spot .nc-sum .chip { width: 14px; height: 14px; display: inline-block; }
 .event.nc .hour-row { margin: 4px 0 10px; }
+.event.nc .hour-row .clim .chip { opacity: .45; outline: 1px dashed var(--muted); outline-offset: 1px; }

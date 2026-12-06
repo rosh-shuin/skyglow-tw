@@ -19,9 +19,18 @@ Inputs, all as known at the issue:
 - climatology: the spot's rate in the training days and the hour of day of i + h.
 Missing inputs are filled with the training mean and flagged.
 
-Checked with blocked cross-validation: the days are cut into `folds` consecutive blocks, each block is forecast by a
-model fitted on the others (climatology included), and every number shown on the site comes from those forecasts of
-days the model had not seen. The model in use is then fitted on all days.
+Fitting: a ridge logistic regression per lead. The climatology inputs carry a light penalty (`l2`); every other input
+carries a penalty picked from `l2_grid` by blocked cross-validation inside the training days, taking the largest one
+whose Brier score is within one standard error of the best (the one-standard-error rule, on fold-by-fold
+differences): with little evidence the model stays at climatology instead of chasing a few cases.
+
+Checked with blocked cross-validation: the days that have answers are cut into `folds` consecutive blocks, each block
+is forecast by models fitted on the others (the penalty chosen again inside those, the spot rates counted again), and
+every number shown on the site comes from those forecasts of days the model had not seen. Climatology alone (the
+spot's rate and the hour of day, fitted the same way) is checked alongside. A lead shows the model only when it beats
+climatology in that check with room to spare: the `gate_q` quantile of the Brier skill score, resampling whole days
+`boot` times, is above 0. Otherwise the lead shows climatology and says so. The models in use are then fitted on all
+days.
 """
 from __future__ import annotations
 
@@ -39,8 +48,10 @@ FEATURES = ("st_cond", "st_cond_1h", "st_cond_3h", "st_down_rh", "st_up_rh", "st
             "n_rh_below", "n_rh_site", "n_rh_above", "n_rh_diff", "n_lcc", "n_age", "n_missing",
             "c_logit", "c_h1s", "c_h1c", "c_h2s", "c_h2c")
 CLIM = tuple(f for f in FEATURES if f.startswith("c_"))
-DEFAULTS = {"leads": 24, "folds": 5, "l2": 1.0, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
-            "bins": [0.0, 0.1, 0.3, 0.5, 0.7, 1.0001], "hit_p": 0.5, "recent_days": 60,
+CLIM_IDX = [FEATURES.index(c) for c in CLIM]
+DEFAULTS = {"leads": 24, "folds": 5, "inner_folds": 4, "l2": 1.0, "l2_grid": [1, 3, 10, 30, 100, 300, 1000, 10000],
+            "boot": 1000, "gate_q": 0.1, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
+            "bins": [0.0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 1.0001], "hit_p": 0.5, "recent_days": 60,
             "down_rh": 97.0, "up_rh": 80.0, "rh_gap": 15.0, "chronic": 0.35, "min_days": 7}
 
 
@@ -141,10 +152,10 @@ def design(d: Data, h: int, rate: np.ndarray | None, issue_idx: np.ndarray | Non
     return Xa, y, src, I
 
 
-def fit_logistic(X: np.ndarray, y: np.ndarray, l2: float, iters: int = 60) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def fit_logistic(X: np.ndarray, y: np.ndarray, l2, iters: int = 60) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Ridge logistic regression by damped Newton steps on standardised inputs (NaN -> mean): each step is halved
-    until the penalised log-loss goes down, so near-separable inputs cannot blow it up. Returns (coef with the
-    intercept first, mean, std)."""
+    until the penalised log-loss goes down, so near-separable inputs cannot blow it up. `l2` is one penalty for every
+    input or one per input. Returns (coef with the intercept first, mean, std)."""
     with warnings.catch_warnings():       # inputs missing in every row (no satellite yet, say) are just zero
         warnings.simplefilter("ignore", RuntimeWarning)
         mu = np.nanmean(X, axis=0) if len(X) else np.zeros(X.shape[1])
@@ -156,7 +167,8 @@ def fit_logistic(X: np.ndarray, y: np.ndarray, l2: float, iters: int = 60) -> tu
     w = np.zeros(Z.shape[1])
     base = float(np.clip(y.mean(), 1e-4, 1 - 1e-4))
     w[0] = math.log(base / (1 - base))
-    pen = np.full(Z.shape[1], float(l2))
+    pen = np.empty(Z.shape[1])
+    pen[1:] = np.broadcast_to(np.asarray(l2, dtype=float), (Z.shape[1] - 1,))
     pen[0] = 1e-4
 
     def loss(v):
@@ -213,6 +225,9 @@ def site_rates(y: np.ndarray, rows_site: np.ndarray, S: int, prior_n: float) -> 
 
 
 def metrics(y: np.ndarray, p: np.ndarray, pc: np.ndarray, cfg: dict) -> dict:
+    """Checks of forecasts `p` against truth `y`, with climatology `pc` as the reference: Brier score and skill, AUC,
+    how often a forecast of at least `hit_p` came true, and per probability band how many forecasts and how many
+    came true."""
     out = {"n": int(len(y)), "pos": int(y.sum()), "base": None if not len(y) else round(float(y.mean()), 4)}
     if not len(y):
         return out
@@ -220,36 +235,105 @@ def metrics(y: np.ndarray, p: np.ndarray, pc: np.ndarray, cfg: dict) -> dict:
     a, ac = auc(y, p), auc(y, pc)
     hit = p >= cfg["hit_p"]
     out.update(auc=None if a is None else round(a, 3), auc_clim=None if ac is None else round(ac, 3),
-               brier=round(bm, 4), brier_clim=round(bc, 4), bss=None if bc == 0 else round(1 - bm / bc, 3),
+               brier=round(bm, 5), brier_clim=round(bc, 5), bss=None if bc == 0 else round(1 - bm / bc, 3),
                said=int(hit.sum()), hit=None if not hit.any() else round(float(y[hit].mean()), 3),
                caught=None if not y.any() else round(float(hit[y == 1].mean()), 3))
     bins = []
     edges = cfg["bins"]
     for lo, hi in zip(edges, edges[1:]):
         m = (p >= lo) & (p < hi)
-        bins.append({"lo": lo, "hi": min(hi, 1.0), "n": int(m.sum()),
-                     "p": None if not m.any() else round(float(p[m].mean()), 3),
-                     "obs": None if not m.any() else round(float(y[m].mean()), 3)})
+        bins.append({"lo": lo, "hi": min(hi, 1.0), "n": int(m.sum()), "k": int(y[m].sum()),
+                     "p": None if not m.any() else round(float(p[m].mean()), 4)})
     out["bins"] = bins
     return out
 
 
+def penalties(lam: float, cfg: dict) -> np.ndarray:
+    """Per input: the light climatology penalty `l2`, `lam` for everything else."""
+    return np.array([float(cfg["l2"]) if f in CLIM else float(lam) for f in FEATURES])
+
+
+def blocks(dv: np.ndarray, k: int) -> tuple[np.ndarray, int]:
+    """Fold of each row: the distinct days of `dv` cut into (at most) `k` consecutive blocks."""
+    u = np.unique(dv)
+    k = max(1, min(int(k), len(u)))
+    edges = np.linspace(0, len(u), k + 1).astype(int)
+    of = np.zeros(len(u), dtype=int)
+    for f in range(k):
+        of[edges[f]:edges[f + 1]] = f
+    return of[np.searchsorted(u, dv)], k
+
+
+def with_rate(X: np.ndarray, y_tr: np.ndarray, site_tr: np.ndarray, site: np.ndarray, S: int, prior_n: float):
+    """X with the spot-rate input counted from the training rows only."""
+    rate = site_rates(y_tr, site_tr, S, prior_n)
+    Xf = X.copy()
+    Xf[:, FEATURES.index("c_logit")] = _logit(rate[site])
+    return Xf, rate
+
+
+def choose_l2(X: np.ndarray, y: np.ndarray, site: np.ndarray, dv: np.ndarray, S: int, cfg: dict) -> float:
+    """Penalty on the non-climatology inputs: blocked cross-validation over the days of these rows, then the largest
+    penalty whose Brier score is within one standard error of the best one, the error taken over the fold-by-fold
+    differences from the best (folds differ far more in how many cases they hold than penalties differ within a
+    fold). Too little to tell -> the largest penalty."""
+    grid = sorted(float(x) for x in cfg["l2_grid"])
+    if len(grid) == 1:
+        return grid[0]
+    fold, k = blocks(dv, int(cfg["inner_folds"]))
+    sc = np.full((len(grid), k), np.nan)
+    for f in range(k):
+        tr, te = fold != f, fold == f
+        if not te.any() or not tr.any() or y[tr].sum() < 2:
+            continue
+        Xf, _ = with_rate(X, y[tr], site[tr], site, S, cfg["prior_n"])
+        for g, lam in enumerate(grid):
+            w, mu, sd = fit_logistic(Xf[tr], y[tr], penalties(lam, cfg))
+            sc[g, f] = float(np.mean((predict(w, mu, sd, Xf[te]) - y[te]) ** 2))
+    cols = ~np.isnan(sc).any(axis=0)
+    if cols.sum() < 2:
+        return grid[-1]
+    s = sc[:, cols]
+    mean = s.mean(axis=1)
+    b = int(np.argmin(mean))
+    se = (s - s[b]).std(axis=1, ddof=1) / math.sqrt(s.shape[1])
+    return max(lam for g, lam in enumerate(grid) if g >= b and mean[g] - mean[b] <= se[g])
+
+
+def boot_bss(y: np.ndarray, p: np.ndarray, pc: np.ndarray, dv: np.ndarray, n: int, q: float, seed: int = 0):
+    """[q, 1-q] quantiles of the Brier skill score of `p` over `pc`, resampling whole days `n` times."""
+    u = np.unique(dv)
+    if len(u) < 2 or n < 1:
+        return None
+    day = np.searchsorted(u, dv)
+    em = np.bincount(day, weights=(p - y) ** 2, minlength=len(u))
+    ec = np.bincount(day, weights=(pc - y) ** 2, minlength=len(u))
+    pick = np.random.default_rng(seed).integers(0, len(u), size=(int(n), len(u)))
+    bm, bc = em[pick].sum(axis=1), ec[pick].sum(axis=1)
+    ok = bc > 0
+    if not ok.any():
+        return None
+    v = 1.0 - bm[ok] / bc[ok]
+    return [round(float(np.quantile(v, q)), 3), round(float(np.quantile(v, 1.0 - q)), 3)]
+
+
+def _pack(w, mu, sd) -> dict:
+    return {"coef": [round(float(x), 6) for x in w], "mean": [round(float(x), 6) for x in mu],
+            "std": [round(float(x), 6) for x in sd]}
+
+
 def train(d: Data, cfg: dict, log=print) -> dict:
-    """Per lead: blocked cross-validation (out-of-fold forecasts -> metrics), then a fit on everything. Returns the
-    model (JSON-ready)."""
+    """Per lead: blocked cross-validation (out-of-fold forecasts of the model and of climatology -> checks, and the
+    choice between them), then both fitted on everything. Returns the model (JSON-ready)."""
     S, H = d.y.shape
     leads = range(1, int(cfg["leads"]) + 1)
-    days = (d.h0 // 86400) + np.arange(H) // 24
-    udays = np.unique(days)
-    folds = max(2, int(cfg["folds"]))
-    edges = np.linspace(0, len(udays), folds + 1).astype(int)
-    fold_of_day = np.zeros(len(udays), dtype=int)
-    for f in range(folds):
-        fold_of_day[edges[f]:edges[f + 1]] = f
-    fold_of_hour = fold_of_day[np.searchsorted(udays, days)]
+    day_of_hour = (d.h0 + np.arange(H) * 3600 + 8 * 3600) // 86400          # local (UTC+8) calendar days
     recent_from = d.h0 + H * 3600 - int(cfg["recent_days"]) * 86400
-    out = {"leads": {}, "features": list(FEATURES), "folds": folds, "lag_h": d.lag_h, "sites": d.sites,
-           "period": [int(d.h0), int(d.h0 + (H - 1) * 3600)], "days": int(len(udays))}
+    out = {"leads": {}, "features": list(FEATURES), "climatology": list(CLIM), "folds": int(cfg["folds"]),
+           "lag_h": d.lag_h, "sites": d.sites, "period": [int(d.h0), int(d.h0 + (H - 1) * 3600)],
+           "gate_q": float(cfg["gate_q"]), "boot": int(cfg["boot"])}
+    answered = np.unique(day_of_hour[(~np.isnan(d.y)).any(axis=0)])
+    out["days"] = int(len(answered))
     for h in leads:
         X0, y0, src0, I = design(d, h, None)
         Srow, Irow = np.where(~np.isnan(y0))
@@ -258,46 +342,56 @@ def train(d: Data, cfg: dict, log=print) -> dict:
             continue
         y = y0[Srow, Irow]
         src = src0[Srow, Irow]
-        fold = fold_of_hour[I[Irow]]
         Xr = X0[Srow, Irow, :]
-        ci = FEATURES.index("c_logit")
+        dv = day_of_hour[np.minimum(I[Irow] + h, H - 1)]                   # the day of the forecast hour
+        fold, k = blocks(dv, int(cfg["folds"]))
         oof = np.full(len(y), np.nan)
         oofc = np.full(len(y), np.nan)
-        clim_cols = [FEATURES.index(c) for c in CLIM]
-        for f in range(folds):
+        lams = []
+        for f in range(k):
             tr, te = fold != f, fold == f
             if not te.any() or y[tr].sum() < 3:
                 continue
-            rate = site_rates(y[tr], Srow[tr], S, cfg["prior_n"])
-            Xf = Xr.copy()
-            Xf[:, ci] = _logit(rate[Srow])
-            w, mu, sd = fit_logistic(Xf[tr], y[tr], cfg["l2"])
+            lam = choose_l2(Xr[tr], y[tr], Srow[tr], dv[tr], S, cfg)
+            lams.append(lam)
+            Xf, _ = with_rate(Xr, y[tr], Srow[tr], Srow, S, cfg["prior_n"])
+            w, mu, sd = fit_logistic(Xf[tr], y[tr], penalties(lam, cfg))
             oof[te] = predict(w, mu, sd, Xf[te])
-            wc, muc, sdc = fit_logistic(Xf[tr][:, clim_cols], y[tr], cfg["l2"])
-            oofc[te] = predict(wc, muc, sdc, Xf[te][:, clim_cols])
+            wc, muc, sdc = fit_logistic(Xf[tr][:, CLIM_IDX], y[tr], cfg["l2"])
+            oofc[te] = predict(wc, muc, sdc, Xf[te][:, CLIM_IDX])
         ok = ~np.isnan(oof) & ~np.isnan(oofc)
-        rate = site_rates(y, Srow, S, cfg["prior_n"])
-        Xr[:, ci] = _logit(rate[Srow])
-        w, mu, sd = fit_logistic(Xr, y, cfg["l2"])
-        t_issue = d.h0 + I[Irow] * 3600
-        rec = ok & (t_issue >= recent_from)
+        rng_bss = boot_bss(y[ok], oof[ok], oofc[ok], dv[ok], int(cfg["boot"]), float(cfg["gate_q"])) if ok.any() else None
+        use = "model" if rng_bss is not None and rng_bss[0] > 0 else "clim"
+        lam = choose_l2(Xr, y, Srow, dv, S, cfg)
+        Xa, rate = with_rate(Xr, y, Srow, Srow, S, cfg["prior_n"])
+        w, mu, sd = fit_logistic(Xa, y, penalties(lam, cfg))
+        wc, muc, sdc = fit_logistic(Xa[:, CLIM_IDX], y, cfg["l2"])
+        shown = oof if use == "model" else oofc
+        t_tgt = d.h0 + (I[Irow] + h) * 3600
+        rec = ok & (t_tgt >= recent_from)
         checked = ok & (src >= 2)
-        lead = {"coef": [round(float(x), 6) for x in w], "mean": [round(float(x), 6) for x in mu],
-                "std": [round(float(x), 6) for x in sd], "rate": [round(float(x), 5) for x in rate],
-                "all": metrics(y[ok], oof[ok], oofc[ok], cfg), "recent": metrics(y[rec], oof[rec], oofc[rec], cfg),
-                "checked": metrics(y[checked], oof[checked], oofc[checked], cfg)}
+        lead = {**_pack(w, mu, sd), "clim": _pack(wc, muc, sdc), "rate": [round(float(x), 5) for x in rate],
+                "l2": lam, "l2_folds": lams, "use": use, "bss_range": rng_bss, "days": int(len(np.unique(dv[ok]))),
+                "model": metrics(y[ok], oof[ok], oofc[ok], cfg),
+                "climatology": metrics(y[ok], oofc[ok], oofc[ok], cfg),
+                "recent": metrics(y[rec], shown[rec], oofc[rec], cfg),
+                "checked": metrics(y[checked], shown[checked], oofc[checked], cfg)}
         out["leads"][str(h)] = lead
-        a = lead["all"]
-        log(f"lead {h:2d} h: n={a['n']} pos={a['pos']} AUC={a.get('auc')} (clim {a.get('auc_clim')}) "
-            f"BSS={a.get('bss')} hit@{cfg['hit_p']}={a.get('hit')} ({a.get('said')})")
+        a = lead["model"]
+        log(f"lead {h:2d} h: n={a['n']} pos={a['pos']} days={lead['days']} AUC={a.get('auc')} (clim {a.get('auc_clim')}) "
+            f"BSS={a.get('bss')} range={rng_bss} -> {use}; penalty {lam:g} (folds {lams})")
     return out
 
 
-def predict_lead(model: dict, h: int, X: np.ndarray, site_idx: np.ndarray) -> np.ndarray | None:
+def predict_lead(model: dict, h: int, X: np.ndarray, site_idx: np.ndarray):
+    """(probabilities, "model" or "clim") for lead `h`, or None when the lead has no model."""
     lead = (model.get("leads") or {}).get(str(h))
     if not lead or "coef" not in lead:
         return None
     rate = np.asarray(lead["rate"], dtype=float)
     X = X.copy()
     X[:, FEATURES.index("c_logit")] = _logit(rate[site_idx])
-    return predict(np.asarray(lead["coef"]), np.asarray(lead["mean"]), np.asarray(lead["std"]), X)
+    c = lead.get("clim")
+    if lead.get("use") == "clim" and c:
+        return predict(np.asarray(c["coef"]), np.asarray(c["mean"]), np.asarray(c["std"]), X[:, CLIM_IDX]), "clim"
+    return predict(np.asarray(lead["coef"]), np.asarray(lead["mean"]), np.asarray(lead["std"]), X), "model"

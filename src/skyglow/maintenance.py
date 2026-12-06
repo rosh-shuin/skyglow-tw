@@ -72,7 +72,8 @@ def prune(conn, settings, now: int) -> dict:
     n_thumbs = conn.execute("DELETE FROM thumb WHERE ts<?",
                             (now - int(learn.get("thumb_days", 14)) * 86400,)).rowcount
     # Station observations: kept obs_days, except the stations that bracket a cloud-sea spot, whose hourly records the
-    # short-range model learns from (skyglow.nowcast): those keep their on-the-hour records for obs_pair_days.
+    # short-range model learns from (skyglow.nowcast): those keep, for each station and hour, the record nearest the
+    # whole hour (what the model reads; the runs fetch at :10, :30, :50 as often as at :00) for obs_pair_days.
     old = now - int(learn.get("obs_days", 14)) * 86400
     picks = (db.loads(db.get_meta(conn, "cwa_obs_status", "") or "null") or {}).get("sites") or {}
     pairs = sorted({roles[r]["id"] for roles in picks.values() for r in ("up", "down", "up_m", "down_m")
@@ -80,11 +81,33 @@ def prune(conn, settings, now: int) -> dict:
     marks = ",".join("?" * len(pairs))
     if pairs:
         n_obs = conn.execute(f"DELETE FROM obs WHERE ts<? AND station_id NOT IN ({marks})", (old, *pairs)).rowcount
-        n_obs += conn.execute(f"DELETE FROM obs WHERE ts<? AND station_id IN ({marks}) AND ts % 3600 != 0",
-                              (old, *pairs)).rowcount
+        n_obs += thin_hourly(conn, pairs, old)
         n_obs += conn.execute("DELETE FROM obs WHERE ts<?",
                               (now - int(learn.get("obs_pair_days", 400)) * 86400,)).rowcount
     else:
         n_obs = conn.execute("DELETE FROM obs WHERE ts<?", (old,)).rowcount
     conn.commit()
     return {"nwp_files": n_nwp, "frames": n_frames, "thumbs": n_thumbs, "obs": n_obs, "thinned": thinned}
+
+
+def thin_hourly(conn, station_ids: list[str], before: int) -> int:
+    """Older than `before`: keep one record per station and hour, the one nearest the whole hour; delete the rest."""
+    marks = ",".join("?" * len(station_ids))
+    best: dict = {}
+    drop: list[int] = []
+    for rid, sid, ts in conn.execute(f"""SELECT rowid, station_id, ts FROM obs WHERE ts<? AND station_id IN ({marks})
+            AND source!='metar' ORDER BY station_id, ts""", (before, *station_ids)):
+        hour = (int(ts) + 1800) // 3600
+        dist = abs(int(ts) - hour * 3600)
+        cur = best.get((sid, hour))
+        if cur is None or dist < cur[1]:
+            if cur is not None:
+                drop.append(cur[0])
+            best[(sid, hour)] = (rid, dist)
+        else:
+            drop.append(rid)
+    n = 0
+    for i in range(0, len(drop), 500):
+        chunk = drop[i:i + 500]
+        n += conn.execute(f"DELETE FROM obs WHERE rowid IN ({','.join('?' * len(chunk))})", chunk).rowcount
+    return n

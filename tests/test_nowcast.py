@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from skyglow import db, publish, timeutil
+from skyglow import db, maintenance, publish, timeutil
 from skyglow.nowcast import model as mdl
 from skyglow.nowcast import nwp, run, sat
 
@@ -187,15 +187,70 @@ def test_model_learns_persistence_and_reports_unseen_days():
     d = _synthetic()
     cfg = {**mdl.DEFAULTS, "leads": 6, "folds": 4, "min_pos": 5, "min_rows": 50}
     m = mdl.train(d, cfg, log=lambda *_: None)
-    one, six = m["leads"]["1"]["all"], m["leads"]["6"]["all"]
+    one, six = m["leads"]["1"]["model"], m["leads"]["6"]["model"]
     assert one["auc"] > 0.85 and one["bss"] > 0.2             # an hour ahead the current state says a lot
     assert six["auc"] < one["auc"]                             # less six hours ahead
     assert one["n"] > 1000 and one["said"] >= 1 and 0 <= one["hit"] <= 1
     assert [b["n"] for b in one["bins"]] and sum(b["n"] for b in one["bins"]) == one["n"]
+    assert sum(b["k"] for b in one["bins"]) == one["pos"]
+    lead1 = m["leads"]["1"]
+    assert lead1["use"] == "model" and lead1["bss_range"][0] > 0 and lead1["l2"] in cfg["l2_grid"]
+    assert m["leads"]["1"]["climatology"]["bss"] == 0.0
     X, _, _, _ = mdl.design(d, 1, None, np.array([d.hours - 2]))
-    p = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
+    p, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
+    assert used == "model"
     now = d.st["cond"][:, d.hours - 2]
     assert np.all(p[now == 1] > p[now == 0].max() if (now == 0).any() and (now == 1).any() else True)
+
+
+def test_without_signal_the_page_shows_climatology():
+    d = _synthetic(seed=5)
+    rng = np.random.default_rng(11)
+    noise = (rng.random(d.y.shape) < 0.08).astype(float)     # truth unrelated to every input
+    d = mdl.Data(d.sites, d.h0, d.st, d.sat, noise, np.ones_like(d.src), d.runs, d.nwp, d.lag_h)
+    cfg = {**mdl.DEFAULTS, "leads": 3, "folds": 4, "min_pos": 5, "min_rows": 50, "boot": 300}
+    m = mdl.train(d, cfg, log=lambda *_: None)
+    for h in ("1", "2", "3"):
+        lead = m["leads"][h]
+        assert lead["use"] == "clim", (h, lead["model"]["bss"], lead["bss_range"])
+        assert lead["bss_range"][0] <= 0 and lead["l2"] in cfg["l2_grid"]
+    X, _, _, _ = mdl.design(d, 1, None, np.array([d.hours - 2]))
+    p, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
+    assert used == "clim" and np.all((p > 0) & (p < 0.3))
+
+
+def test_boot_bss_and_blocks():
+    dv = np.repeat(np.arange(10), 5)
+    fold, k = mdl.blocks(dv, 4)
+    assert k == 4 and all(len(set(dv[fold == f])) in (2, 3) for f in range(4))
+    assert all(np.all(np.diff(np.flatnonzero(fold == f)) == 1) for f in range(4))   # consecutive days
+    y = (np.arange(50) % 5 == 0).astype(float)
+    good, clim = np.where(y == 1, 0.8, 0.05), np.full(50, 0.2)
+    lo, hi = mdl.boot_bss(y, good, clim, dv, 500, 0.1)
+    assert 0 < lo <= hi
+    lo2, hi2 = mdl.boot_bss(y, clim, clim, dv, 500, 0.1)
+    assert lo2 == hi2 == 0.0
+
+
+def test_pair_stations_keep_the_record_nearest_each_hour(settings, conn):
+    now = timeutil.parse_iso("2026-12-06T21:30:00+08:00")
+    old = now - 20 * 86400
+    old -= old % 3600
+    db.set_meta(conn, "cwa_obs_status", db.dumps({"sites": {"x": {"up": {"id": "U1"}, "down": {"id": "D1"}}}}))
+    rows = []
+    for sid in ("D1", "U1", "Z9"):
+        for off in (-600, 0, 600, 1800, 3000):           # :50 before, :00, :10, :30, :50
+            rows.append((sid, old + off, "O-A0001-001", db.dumps({"rh": 90})))
+    rows.append(("D1", old + 7200 + 1200, "O-A0001-001", db.dumps({"rh": 91})))   # an hour fetched only at :20
+    rows.append(("D1", now - 3600, "O-A0001-001", db.dumps({"rh": 92})))          # recent: untouched
+    conn.executemany("INSERT INTO obs(station_id, ts, source, data) VALUES (?,?,?,?)", rows)
+    conn.commit()
+    maintenance.prune(conn, settings, now)
+    left = {(r[0], r[1] - old) for r in conn.execute("SELECT station_id, ts FROM obs WHERE station_id IN ('D1','U1','Z9')")}
+    assert ("D1", 0) in left and ("U1", 0) in left and ("D1", 3000) in left and ("D1", 8400) in left
+    assert not any(sid == "Z9" for sid, _ in left)            # not a pair station: gone after obs_days
+    assert {off for sid, off in left if sid == "U1"} == {0, 3000}   # :00 for its hour, :50 nearest the next hour
+    assert ("D1", now - 3600 - old) in left
 
 
 def test_station_truth_drops_chronically_wet_pairs():
@@ -242,7 +297,11 @@ def test_train_and_predict_from_the_database(settings, conn):
     assert model["sites"] == [s.id for s in spots] and model["truth"]["station"] == len(state)
     pred = run.predict_now(conn, settings, now)
     assert pred["predictions"] >= 3, pred
-    rows = conn.execute("SELECT lead_h, p FROM nowcast_pred WHERE site_id=? ORDER BY lead_h", (spot.id,)).fetchall()
+    rows = conn.execute("SELECT lead_h, p, basis FROM nowcast_pred WHERE site_id=? ORDER BY lead_h", (spot.id,)).fetchall()
     assert [r[0] for r in rows] == [1, 2, 3] and all(0 <= r[1] <= 1 for r in rows)
+    assert all(r[2] in ("model", "clim") for r in rows)
     items, meta = publish.nowcast_items(conn)
     assert meta["available"] and set(meta["leads"]) == {"1", "2", "3"} and items[spot.id][0]["lead"] == 1
+    lead1 = meta["leads"]["1"]
+    assert lead1["use"] in ("model", "clim") and items[spot.id][0]["basis"] == rows[0][2]
+    assert sum(b["n"] for b in lead1["bins"]) == lead1["n"] and all("k" in b for b in lead1["bins"])

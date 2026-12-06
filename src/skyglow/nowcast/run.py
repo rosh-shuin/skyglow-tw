@@ -292,19 +292,22 @@ def predict_now(conn, settings, now: int) -> dict:
     sidx = np.array([msite[s] for s in ids])
     n = 0
     version = model.get("version", "nowcast")
+    basis = {}
     for h in range(1, int(len(model["leads"])) + 1):
         X, _, _, _ = mdl.design(d, h, None, np.array([i]))
-        p = mdl.predict_lead(model, h, X[:, 0, :], sidx)
-        if p is None:
+        got = mdl.predict_lead(model, h, X[:, 0, :], sidx)
+        if got is None:
             continue
+        p, used = got
+        basis[used] = basis.get(used, 0) + 1
         tgt = hour + h * 3600
         for k, sid in enumerate(ids):
-            conn.execute("""INSERT OR REPLACE INTO nowcast_pred(issue_time, site_id, target_ts, lead_h, p, model_version)
-                VALUES (?,?,?,?,?,?)""", (now, sid, tgt, h, round(float(p[k]), 4), version))
+            conn.execute("""INSERT OR REPLACE INTO nowcast_pred(issue_time, site_id, target_ts, lead_h, p, model_version,
+                basis) VALUES (?,?,?,?,?,?,?)""", (now, sid, tgt, h, round(float(p[k]), 4), version, used))
             n += 1
     sat_ts = conn.execute(f"SELECT MAX(ts) FROM nowcast_sat WHERE site_id IN ({','.join('?' * len(ids))})", ids).fetchone()[0]
     conn.commit()
-    return {"predictions": n, "spots": len(ids), "version": version,
+    return {"predictions": n, "spots": len(ids), "version": version, "leads_by_basis": basis,
             "satellite_hour": timeutil.iso_local(sat_ts) if sat_ts else None}
 
 
@@ -360,6 +363,15 @@ def nightly(ctx, log=print) -> dict:
     except Exception as exc:
         conn.rollback()
         out["train"] = {"error": redact.text(f"{type(exc).__name__}: {exc}")[:300]}
+    if out["train"].get("version"):
+        try:   # issue again with the new model, so the page's numbers and its checks come from the same model
+            out["predict"] = predict_now(conn, s, now)
+            st = db.loads(db.get_meta(conn, STATUS_KEY)) or {}
+            st["predict"] = out["predict"]
+            db.set_meta(conn, STATUS_KEY, db.dumps(st))
+        except Exception as exc:
+            conn.rollback()
+            out["predict"] = {"error": redact.text(f"{type(exc).__name__}: {exc}")[:300]}
     try:
         keep = now - int(cfg["keep_pred_days"]) * 86400
         conn.execute("DELETE FROM nowcast_pred WHERE issue_time<?", (keep,))
@@ -396,6 +408,9 @@ def backfill_job(ctx, days: int, sat_minutes: float, nwp_weight: float) -> dict:
         out["train"] = train(conn, s, now)
     with Step(ctx, "nowcast_predict", fatal=False):
         out["predict"] = predict_now(conn, s, now)
+        st = db.loads(db.get_meta(conn, STATUS_KEY)) or {}
+        st["predict"] = out["predict"]
+        db.set_meta(conn, STATUS_KEY, db.dumps(st))
     db.set_meta(conn, "nowcast_backfill", db.dumps(out))
     conn.commit()
     ctx.facts["nowcast"] = out

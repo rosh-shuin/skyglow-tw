@@ -156,26 +156,42 @@ def _latest_items(conn, settings, latest: int) -> tuple[dict, dict]:
 
 def nowcast_items(conn) -> tuple[dict, dict]:
     """Short-range cloud-sea probabilities of the newest issue ({site_id: [hour items]}) and what the page says about
-    the model: when it was trained, on what, and how each lead did on days it had not seen (skyglow.nowcast)."""
+    the model: when it was trained, on what, and per lead whether the model or climatology is shown and how both did
+    on days the model had not seen (skyglow.nowcast)."""
     model = db.loads(db.get_meta(conn, "nowcast_model")) or {}
     status = db.loads(db.get_meta(conn, "nowcast_status")) or {}
     meta: dict = {"available": bool(model.get("leads"))}
     if model:
-        def compact(m):
-            return {k: m.get(k) for k in ("n", "pos", "base", "auc", "auc_clim", "bss", "said", "hit", "caught")} if m else None
-        leads = {}
-        checked = {}
+        def bins_of(m):
+            out = []
+            for b in (m or {}).get("bins") or []:
+                k = b.get("k")
+                if k is None and b.get("obs") is not None:          # models trained before 'k' was kept
+                    k = round(b["obs"] * b.get("n", 0))
+                out.append({"lo": b.get("lo"), "hi": b.get("hi"), "n": b.get("n"), "k": k})
+            return out
+
+        leads, checked = {}, {}
         for h, v in sorted((model.get("leads") or {}).items(), key=lambda kv: int(kv[0])):
             if "coef" not in v:
                 continue
-            leads[h] = compact(v.get("all"))
-            if (v.get("checked") or {}).get("n"):
-                checked[h] = compact(v.get("checked"))
+            use = v.get("use", "model")
+            m = v.get("model") or v.get("all") or {}
+            c = v.get("climatology") or {}
+            shown = m if use == "model" else (c or m)
+            leads[h] = {"use": use, "n": m.get("n"), "pos": m.get("pos"), "base": m.get("base"), "days": v.get("days"),
+                        "bss": m.get("bss"), "bss_range": v.get("bss_range"), "auc": m.get("auc"),
+                        "auc_clim": m.get("auc_clim"), "said": m.get("said"), "hit": m.get("hit"),
+                        "caught": m.get("caught"), "bins": bins_of(shown)}
+            ch = v.get("checked") or {}
+            if ch.get("n"):
+                checked[h] = {k: ch.get(k) for k in ("n", "pos", "bss", "auc")}
         period = model.get("period") or [None, None]
         meta.update(version=model.get("version"), trained_at=_iso(model.get("trained_at")), days=model.get("days"),
                     period=[_iso(period[0]), _iso(period[1])], runs=model.get("runs"), truth=model.get("truth"),
                     pairs=model.get("pairs"), thresholds=model.get("thresholds"), folds=model.get("folds"),
-                    leads=leads, checked=checked, nwp_model=model.get("nwp_model"))
+                    gate_q=model.get("gate_q"), boot=model.get("boot"), leads=leads, checked=checked,
+                    nwp_model=model.get("nwp_model"))
     pred = (status.get("predict") or {})
     meta["satellite_hour"] = pred.get("satellite_hour")
     latest = conn.execute("SELECT MAX(issue_time) FROM nowcast_pred").fetchone()[0]
@@ -183,10 +199,10 @@ def nowcast_items(conn) -> tuple[dict, dict]:
     if latest is None:
         return items, meta
     meta["issue"] = _iso(latest)
-    for r in conn.execute("SELECT site_id, target_ts, lead_h, p FROM nowcast_pred WHERE issue_time=? ORDER BY target_ts",
-                          (latest,)):
+    for r in conn.execute("""SELECT site_id, target_ts, lead_h, p, basis FROM nowcast_pred WHERE issue_time=?
+            ORDER BY target_ts""", (latest,)):
         items.setdefault(r["site_id"], []).append({"ts": r["target_ts"], "start": _iso(r["target_ts"]), "lead": r["lead_h"],
-                                                   "p": round(float(r["p"]), 3)})
+                                                   "p": round(float(r["p"]), 3), "basis": r["basis"]})
     return items, meta
 
 
