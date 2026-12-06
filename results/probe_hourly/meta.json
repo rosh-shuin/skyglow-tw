@@ -1,0 +1,85 @@
+{
+ "checked_at": "2026-12-06 07:44Z",
+ "models": {
+  "ecmwf_ifs025": {
+   "status": 200,
+   "last_run": "2026-12-05 18:00Z",
+   "available_at": "2026-12-06 01:02Z",
+   "lag_h": 7.05,
+   "update_interval_h": 6.0,
+   "time_step_h": 3.0
+  },
+  "ncep_gfs025": {
+   "status": 200,
+   "last_run": "2026-12-06 00:00Z",
+   "available_at": "2026-12-06 06:33Z",
+   "lag_h": 6.57,
+   "update_interval_h": 6.0,
+   "time_step_h": 1.0
+  },
+  "dwd_icon": {
+   "status": 200,
+   "last_run": "2026-12-06 00:00Z",
+   "available_at": "2026-12-06 05:06Z",
+   "lag_h": 5.11,
+   "update_interval_h": 6.0,
+   "time_step_h": 1.0
+  },
+  "jma_msm": {
+   "status": 200,
+   "last_run": "2026-12-06 03:00Z",
+   "available_at": "2026-12-06 06:30Z",
+   "lag_h": 3.5,
+   "update_interval_h": 3.0,
+   "time_step_h": 1.0
+  },
+  "jma_gsm": {
+   "status": 200,
+   "last_run": "2026-12-05 18:00Z",
+   "available_at": "2026-12-06 03:31Z",
+   "lag_h": 9.53,
+   "update_interval_h": 6.0,
+   "time_step_h": 6.0
+  },
+  "ecmwf_aifs025_single": {
+   "status": 200,
+   "last_run": "2026-12-06 00:00Z",
+   "available_at": "2026-12-06 05:49Z",
+   "lag_h": 5.82,
+   "update_interval_h": 6.0,
+   "time_step_h": 6.0
+  },
+  "ukmo_global_deterministic_10km": {
+   "status": 200,
+   "last_run": "2026-12-05 18:00Z",
+   "available_at": "2026-12-06 01:19Z",
+   "lag_h": 7.32,
+   "update_interval_h": 6.0,
+   "time_step_h": 1.0
+  },
+  "cma_grapes_global": {
+   "status": 200,
+   "last_run": "2026-12-06 00:00Z",
+   "available_at": "2026-12-06 06:49Z",
+   "lag_h": 6.83,
+   "update_interval_h": 6.0,
+   "time_step_h": 3.0
+  },
+  "kma_gdps": {
+   "status": 200,
+   "last_run": "2026-03-31 18:00Z",
+   "available_at": "2026-04-01 01:10Z",
+   "lag_h": 7.18,
+   "update_interval_h": 6.0,
+   "time_step_h": 3.0
+  },
+  "meteofrance_arpege_world025": {
+   "status": 200,
+   "last_run": "2026-12-06 00:00Z",
+   "available_at": "2026-12-06 03:56Z",
+   "lag_h": 3.93,
+   "update_interval_h": 6.0,
+   "time_step_h": 1.0
+  }
+ }
+}

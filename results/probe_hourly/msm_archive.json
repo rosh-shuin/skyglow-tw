@@ -1,0 +1,661 @@
+{
+ "site": "合歡山昆陽",
+ "runs": [
+  {
+   "run": "2026-12-04 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 00:00Z",
+    "last": "2026-12-07 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 00:00Z",
+    "last": "2026-12-07 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 00:00Z",
+    "last": "2026-12-07 08:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 03Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 03:00Z",
+    "last": "2026-12-05 18:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 03:00Z",
+    "last": "2026-12-05 20:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 03:00Z",
+    "last": "2026-12-05 20:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 06Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 06:00Z",
+    "last": "2026-12-05 21:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 06:00Z",
+    "last": "2026-12-05 23:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 06:00Z",
+    "last": "2026-12-05 23:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 09Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 09:00Z",
+    "last": "2026-12-06 00:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 09:00Z",
+    "last": "2026-12-06 02:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 09:00Z",
+    "last": "2026-12-06 02:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 12Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 12:00Z",
+    "last": "2026-12-07 18:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 12:00Z",
+    "last": "2026-12-07 20:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 12:00Z",
+    "last": "2026-12-07 20:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 15Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 15:00Z",
+    "last": "2026-12-06 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 15:00Z",
+    "last": "2026-12-06 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 15:00Z",
+    "last": "2026-12-06 08:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 18Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 18:00Z",
+    "last": "2026-12-06 09:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 18:00Z",
+    "last": "2026-12-06 11:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 18:00Z",
+    "last": "2026-12-06 11:00Z"
+   }
+  },
+  {
+   "run": "2026-12-04 21Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 21:00Z",
+    "last": "2026-12-06 12:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 21:00Z",
+    "last": "2026-12-06 14:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-04 21:00Z",
+    "last": "2026-12-06 14:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 00:00Z",
+    "last": "2026-12-08 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 00:00Z",
+    "last": "2026-12-08 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 00:00Z",
+    "last": "2026-12-08 08:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 03Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 03:00Z",
+    "last": "2026-12-06 18:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 03:00Z",
+    "last": "2026-12-06 20:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 03:00Z",
+    "last": "2026-12-06 20:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 06Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 06:00Z",
+    "last": "2026-12-06 21:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 06:00Z",
+    "last": "2026-12-06 23:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 06:00Z",
+    "last": "2026-12-06 23:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 09Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 09:00Z",
+    "last": "2026-12-07 00:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 09:00Z",
+    "last": "2026-12-07 02:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 09:00Z",
+    "last": "2026-12-07 02:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 12Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 12:00Z",
+    "last": "2026-12-08 18:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 12:00Z",
+    "last": "2026-12-08 20:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 12:00Z",
+    "last": "2026-12-08 20:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 15Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 15:00Z",
+    "last": "2026-12-07 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 15:00Z",
+    "last": "2026-12-07 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 15:00Z",
+    "last": "2026-12-07 08:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 18Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 18:00Z",
+    "last": "2026-12-07 09:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 18:00Z",
+    "last": "2026-12-07 11:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 18:00Z",
+    "last": "2026-12-07 11:00Z"
+   }
+  },
+  {
+   "run": "2026-12-05 21Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 21:00Z",
+    "last": "2026-12-07 12:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 21:00Z",
+    "last": "2026-12-07 14:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-05 21:00Z",
+    "last": "2026-12-07 14:00Z"
+   }
+  },
+  {
+   "run": "2026-12-06 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 00:00Z",
+    "last": "2026-12-09 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 00:00Z",
+    "last": "2026-12-09 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 00:00Z",
+    "last": "2026-12-09 08:00Z"
+   }
+  },
+  {
+   "run": "2026-12-06 03Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 40,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 03:00Z",
+    "last": "2026-12-07 18:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 03:00Z",
+    "last": "2026-12-07 20:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 42,
+    "step_h": [
+     1
+    ],
+    "first": "2026-12-06 03:00Z",
+    "last": "2026-12-07 20:00Z"
+   }
+  },
+  {
+   "run": "2026-04-02 00Z",
+   "status": 400,
+   "error": "{'error': True, 'reason': 'The requested model run is not available. Model: jma_msm, run: 2026-04-02T00:00Z'}"
+  },
+  {
+   "run": "2026-07-01 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-07-01 00:00Z",
+    "last": "2026-07-04 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-07-01 00:00Z",
+    "last": "2026-07-04 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-07-01 00:00Z",
+    "last": "2026-07-04 08:00Z"
+   }
+  },
+  {
+   "run": "2026-10-01 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-10-01 00:00Z",
+    "last": "2026-10-04 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-10-01 00:00Z",
+    "last": "2026-10-04 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-10-01 00:00Z",
+    "last": "2026-10-04 08:00Z"
+   }
+  },
+  {
+   "run": "2026-11-01 00Z",
+   "status": 200,
+   "cloud_cover_low": {
+    "n": 168,
+    "non_null": 79,
+    "step_h": [
+     1
+    ],
+    "first": "2026-11-01 00:00Z",
+    "last": "2026-11-04 06:00Z"
+   },
+   "relative_humidity_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-11-01 00:00Z",
+    "last": "2026-11-04 08:00Z"
+   },
+   "temperature_850hPa": {
+    "n": 168,
+    "non_null": 81,
+    "step_h": [
+     1
+    ],
+    "first": "2026-11-01 00:00Z",
+    "last": "2026-11-04 08:00Z"
+   }
+  }
+ ]
+}
