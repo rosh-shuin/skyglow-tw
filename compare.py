@@ -31,7 +31,8 @@ UTC = timezone.utc
 H = 3600
 
 MODELS = ["ecmwf_ifs025", "ncep_gfs_seamless", "dwd_icon_seamless"]
-LABEL = {"ecmwf_ifs025": "ECMWF IFS 0.25°", "ncep_gfs_seamless": "GFS", "dwd_icon_seamless": "ICON"}
+LABEL = {"ecmwf_ifs025": "ECMWF IFS 0.25°", "ncep_gfs_seamless": "GFS", "dwd_icon_seamless": "ICON",
+         "jma_msm": "JMA MSM"}
 ALL_LEVELS = [1000, 975, 950, 925, 900, 850, 800, 700, 600, 500, 400, 300]
 # Open-Meteo's Single Runs archive keeps only the standard levels 1000/925/850/700/600/500/400/300... for every model:
 # the run of 2026-12-05 got null at 975/950/900/800 hPa for GFS and ICON too, so all models use the same levels.
@@ -1667,7 +1668,13 @@ def main() -> int:
     ap.add_argument("--om-cap", type=float, default=7500)
     ap.add_argument("--sondes", choices=("nwstg", "cwa"), default="nwstg",
                     help="nwstg: GTS BUFR stations near Taiwan; cwa: Taiwan's own soundings read off CWA skew-T charts")
+    ap.add_argument("--models", default=",".join(MODELS),
+                    help="Open-Meteo model ids, comma separated; all of them are scored on the same soundings and levels")
     args = ap.parse_args()
+    MODELS[:] = [m.strip() for m in args.models.split(",") if m.strip()]   # in place: every function reads this list
+    for m in MODELS:
+        NATIVE.setdefault(m, [1000, 925, 850, 700, 600, 500, 400, 300])
+        LABEL.setdefault(m, m)
     t_start = time.time()
     os.makedirs(args.out, exist_ok=True)
     NEAR.update({k: v for k, v in NEAR_ALL.items() if dist_km(TW_CENTER, v) <= SONDE_MAX_KM})
