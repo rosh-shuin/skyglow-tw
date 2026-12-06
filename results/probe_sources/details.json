@@ -1,0 +1,85 @@
+{
+ "files": [],
+ "stations": {
+  "https://codis.cwa.gov.tw/robots.txt": {
+   "status": 404,
+   "type": "text/html; charset=UTF-8",
+   "body": ""
+  },
+  "https://ci.taiwan.gov.tw/robots.txt": {
+   "error": "SSLError(MaxRetryError(\"HTTPSConnectionPool(host='ci.taiwan.gov.tw', port=443): Max retries exceeded with url: /robots.txt (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAI"
+  },
+  "https://sta.ci.taiwan.gov.tw/robots.txt": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /robots.txt (Caused by SSLError(SSLCertVerificationError(1, \"[SSL: CERTIFICATE_VERI"
+  },
+  "https://sta.ci.taiwan.gov.tw/": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: / (Caused by SSLError(SSLCertVerificationError(1, \"[SSL: CERTIFICATE_VERIFY_FAILED]"
+  },
+  "https://sta.colife.org.tw/robots.txt": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;robots.txt] is not available</p><p><b>Description</b> The origin server did not find a cu"
+  },
+  "https://sta.colife.org.tw/": {
+   "status": 200,
+   "type": "text/html;charset=UTF-8",
+   "body": "\n\n\n<!DOCTYPE html>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"UTF-8\" />\n        <title>Apache Tomcat/9.0.124</title>\n        <link href=\"favicon.ico\" rel=\"icon\" type=\"image/x-icon\" />\n        <link href=\"tomcat.css\" rel=\"stylesheet\" type=\"text/css\" />\n    </head>\n\n    <body>\n        <div id=\"wrapper\">\n            <div id=\"navigation\" class=\"curved container\">\n                <span id=\"nav-home\"><a href=\"https://tomcat.apache.org/\">Home</a></span>\n                <span id=\"nav-hosts\"><a href=\"/docs/\">Documentation</a></span>\n                <span id=\"nav-config\"><a href=\"/docs/config/\">"
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLC"
+  },
+  "https://sta.colife.org.tw/STA_Weather_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Weather_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin "
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLErr"
+  },
+  "https://sta.colife.org.tw/STA_WeatherStation_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_WeatherStation_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The "
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError("
+  },
+  "https://sta.colife.org.tw/STA_Meteorology_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Meteorology_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The ori"
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLCert"
+  },
+  "https://sta.colife.org.tw/STA_Rain_v2/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_Rain_v2&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin ser"
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_Weather/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_Weather/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLCert"
+  },
+  "https://sta.colife.org.tw/STA_Weather/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 200,
+   "type": "application/json;charset=UTF-8",
+   "body": "{\"@iot.count\":718,\"value\":[{\"name\":\"C0T9B0\",\"properties\":{\"Type\":\"自動氣象站\",\"TownName\":\"秀林鄉\",\"authority\":\"中央氣象署\",\"stationID\":\"C0T9B0\",\"CountyName\":\"花蓮縣\",\"stationName\":\"水源\"}},{\"name\":\"C0O950\",\"properties\":{\"Type\":\"自動氣象站\",\"TownName\":\"安南區\",\"authority\":\"中央氣象署\",\"stationID\":\"C0O950\",\"CountyName\":\"臺南市\",\"stationName\":\"安南\"}}],\"@iot.nextLink\":\"https://sta.colife.org.tw/STA_Weather/v1.0/Things?$top=2&$skip=2&$select=name,properties&$orderby=%40iot.id+asc&$skipFilter=%28%40iot.id+gt+2%29\"}"
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSL"
+  },
+  "https://sta.colife.org.tw/STA_CWA_Weather/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_CWA_Weather&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin"
+  },
+  "https://sta.ci.taiwan.gov.tw/STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties": {
+   "error": "SSLError(MaxRetryError('HTTPSConnectionPool(host=\\'sta.ci.taiwan.gov.tw\\', port=443): Max retries exceeded with url: /STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties (Caused by SSLError(SSLC"
+  },
+  "https://sta.colife.org.tw/STA_WeatherObs/v1.0/Things?$top=2&$select=name,properties": {
+   "status": 404,
+   "type": "text/html;charset=utf-8",
+   "body": "<!doctype html><html lang=\"en\"><head><title>HTTP Status 404 – Not Found</title><style type=\"text/css\">body {font-family:Tahoma,Arial,sans-serif;} h1, h2, h3, b {color:white;background-color:#525D76;} h1 {font-size:22px;} h2 {font-size:16px;} h3 {font-size:14px;} p {font-size:12px;} a {color:black;} .line {height:1px;background-color:#525D76;border:none;}</style></head><body><h1>HTTP Status 404 – Not Found</h1><hr class=\"line\" /><p><b>Type</b> Status Report</p><p><b>Message</b> The requested resource [&#47;STA_WeatherObs&#47;v1.0&#47;Things] is not available</p><p><b>Description</b> The origin "
+  }
+ }
+}
