@@ -72,10 +72,12 @@ class RangeFile(io.RawIOBase):
 
 
 def list_keys(prefix):
+    import xml.etree.ElementTree as ET
     r = S.get(BUCKET, params={"list-type": "2", "prefix": prefix}, timeout=60)
     r.raise_for_status()
-    import re
-    return re.findall(r"<Key>([^<]+)</Key><LastModified>[^<]*</LastModified><ETag>[^<]*</ETag><Size>(\d+)</Size>", r.text)
+    root = ET.fromstring(r.content)
+    ns = root.tag.split("}")[0] + "}" if root.tag.startswith("{") else ""
+    return [(c.find(ns + "Key").text, c.find(ns + "Size").text) for c in root.iter(ns + "Contents")]
 
 
 def describe(h: h5py.File) -> dict:
@@ -171,13 +173,11 @@ def subset_test(keys, details, lines):
 
 def stations(details, lines):
     lines += ["", "## Station history services", ""]
-    urls = ["https://codis.cwa.gov.tw/robots.txt", "https://ci.taiwan.gov.tw/robots.txt",
-            "https://sta.ci.taiwan.gov.tw/robots.txt", "https://sta.ci.taiwan.gov.tw/",
-            "https://sta.colife.org.tw/robots.txt", "https://sta.colife.org.tw/"]
-    for name in ("STA_Weather_v2", "STA_WeatherStation_v2", "STA_Meteorology_v2", "STA_Rain_v2", "STA_Weather",
-                 "STA_CWA_Weather", "STA_WeatherObs"):
-        urls.append(f"https://sta.ci.taiwan.gov.tw/{name}/v1.0/Things?$top=2&$select=name,properties")
-        urls.append(f"https://sta.colife.org.tw/{name}/v1.0/Things?$top=2&$select=name,properties")
+    base = "https://sta.colife.org.tw/STA_Weather/v1.0"
+    urls = ["https://codis.cwa.gov.tw/", "https://codis.cwa.gov.tw/StationData",
+            f"{base}/Things?$filter=name eq 'C2H950'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)",
+            f"{base}/Things?$filter=name eq '467530'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)",
+            f"{base}/Things?$filter=name eq 'C0UB90'&$expand=Datastreams($select=name,description,unitOfMeasurement,phenomenonTime)"]
     res = {}
     for u in urls:
         try:
@@ -187,6 +187,22 @@ def stations(details, lines):
             res[u] = {"error": repr(exc)[:200]}
         lines.append(f"- {u}: {res[u].get('status', res[u].get('error'))} {res[u].get('body', '')[:300]!r}")
         time.sleep(1)
+    # history depth: observations of the first humidity datastream of C2H950 on a past day
+    try:
+        r = S.get(f"{base}/Things", params={"$filter": "name eq 'C2H950'", "$expand": "Datastreams($select=@iot.id,name)"}, timeout=60)
+        ds = r.json()["value"][0]["Datastreams"]
+        lines.append(f"- C2H950 datastreams: {[d['name'] for d in ds]}")
+        hum = [d for d in ds if "HUMD" in d["name"].upper() or "濕" in d["name"] or "RH" in d["name"].upper()]
+        for d in (hum or ds)[:2]:
+            for day in ("2026-04-05", "2026-10-15", "2026-12-05"):
+                q = {"$filter": f"phenomenonTime ge {day}T00:00:00Z and phenomenonTime lt {day}T06:00:00Z",
+                     "$top": "20", "$orderby": "phenomenonTime asc", "$select": "phenomenonTime,result"}
+                rr = S.get(f"{base}/Datastreams({d['@iot.id']})/Observations", params=q, timeout=60)
+                v = rr.json().get("value", []) if rr.ok else []
+                lines.append(f"- {d['name']} {day}: HTTP {rr.status_code}, {len(v)} obs, first {v[:2]}")
+                time.sleep(1)
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"- STA history probe failed: {exc!r}")
     details["stations"] = res
 
 
