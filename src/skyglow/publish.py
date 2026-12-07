@@ -155,9 +155,10 @@ def _latest_items(conn, settings, latest: int) -> tuple[dict, dict]:
 
 
 def nowcast_items(conn) -> tuple[dict, dict]:
-    """Short-range cloud-sea probabilities of the newest issue ({site_id: [hour items]}) and what the page says about
-    the model: when it was trained, on what, and per lead whether the model or climatology is shown and how both did
-    on days the model had not seen (skyglow.nowcast)."""
+    """Short-range cloud-sea probabilities of the newest issue ({site_id: [hour items with the model's and
+    climatology's probability]}) and what the pages say about the model: when it was trained, on what, and per page
+    and lead whether the model or climatology is shown and how both did on days the model had not seen
+    (skyglow.nowcast). `meta["pages"][page]` holds each page's per-lead checks."""
     model = db.loads(db.get_meta(conn, "nowcast_model")) or {}
     status = db.loads(db.get_meta(conn, "nowcast_status")) or {}
     meta: dict = {"available": bool(model.get("leads"))}
@@ -171,18 +172,23 @@ def nowcast_items(conn) -> tuple[dict, dict]:
                 out.append({"lo": b.get("lo"), "hi": b.get("hi"), "n": b.get("n"), "k": k})
             return out
 
-        leads, checked = {}, {}
-        for h, v in sorted((model.get("leads") or {}).items(), key=lambda kv: int(kv[0])):
-            if "coef" not in v:
-                continue
+        def lead_view(v):
             use = v.get("use", "model")
             m = v.get("model") or v.get("all") or {}
             c = v.get("climatology") or {}
             shown = m if use == "model" else (c or m)
-            leads[h] = {"use": use, "n": m.get("n"), "pos": m.get("pos"), "base": m.get("base"), "days": v.get("days"),
-                        "bss": m.get("bss"), "bss_range": v.get("bss_range"), "auc": m.get("auc"),
-                        "auc_clim": m.get("auc_clim"), "said": m.get("said"), "hit": m.get("hit"),
-                        "caught": m.get("caught"), "bins": bins_of(shown)}
+            return {"use": use, "why": v.get("why"), "n": m.get("n"), "pos": m.get("pos"), "base": m.get("base"),
+                    "days": v.get("days"), "bss": m.get("bss"), "bss_range": v.get("bss_range"), "auc": m.get("auc"),
+                    "auc_clim": m.get("auc_clim"), "said": m.get("said"), "hit": m.get("hit"),
+                    "caught": m.get("caught"), "bins": bins_of(shown)}
+
+        leads, checked, pages = {}, {}, {}
+        for h, v in sorted((model.get("leads") or {}).items(), key=lambda kv: int(kv[0])):
+            if "coef" not in v:
+                continue
+            leads[h] = lead_view(v)
+            for name, pv in (v.get("pages") or {}).items():
+                pages.setdefault(name, {})[h] = lead_view(pv)
             ch = v.get("checked") or {}
             if ch.get("n"):
                 checked[h] = {k: ch.get(k) for k in ("n", "pos", "bss", "auc")}
@@ -190,9 +196,9 @@ def nowcast_items(conn) -> tuple[dict, dict]:
         meta.update(version=model.get("version"), trained_at=_iso(model.get("trained_at")), days=model.get("days"),
                     period=[_iso(period[0]), _iso(period[1])], runs=model.get("runs"), truth=model.get("truth"),
                     pairs=model.get("pairs"), thresholds=model.get("thresholds"), folds=model.get("folds"),
-                    gate_q=model.get("gate_q"), gate_min=model.get("gate_min"), boot=model.get("boot"), leads=leads,
-                    checked=checked,
-                    nwp_model=model.get("nwp_model"))
+                    gate_q=model.get("gate_q"), gate_min=model.get("gate_min"), gate_min_pos=model.get("gate_min_pos"),
+                    boot=model.get("boot"), sea_span_h=model.get("sea_span_h"), leads=leads, pages=pages,
+                    checked=checked, nwp_model=model.get("nwp_model"))
     pred = (status.get("predict") or {})
     meta["satellite_hour"] = pred.get("satellite_hour")
     latest = conn.execute("SELECT MAX(issue_time) FROM nowcast_pred").fetchone()[0]
@@ -200,11 +206,43 @@ def nowcast_items(conn) -> tuple[dict, dict]:
     if latest is None:
         return items, meta
     meta["issue"] = _iso(latest)
-    for r in conn.execute("""SELECT site_id, target_ts, lead_h, p, basis FROM nowcast_pred WHERE issue_time=?
+    for r in conn.execute("""SELECT site_id, target_ts, lead_h, p, p_clim, basis FROM nowcast_pred WHERE issue_time=?
             ORDER BY target_ts""", (latest,)):
         items.setdefault(r["site_id"], []).append({"ts": r["target_ts"], "start": _iso(r["target_ts"]), "lead": r["lead_h"],
-                                                   "p": round(float(r["p"]), 3), "basis": r["basis"]})
+                                                   "p": float(r["p"]), "p_clim": None if r["p_clim"] is None else float(r["p_clim"]),
+                                                   "basis": r["basis"]})
     return items, meta
+
+
+def nowcast_for_page(site, items: list[dict], meta: dict, page: str, span) -> list[dict]:
+    """The hours this page cares about at this spot (skyglow.nowcast.hours), each with the probability the page's own
+    check picked: the model's, or climatology's ("clim")."""
+    if not items:
+        return []
+    from .nowcast import hours as nc_hours
+
+    t0 = min(x["ts"] for x in items)
+    n = (max(x["ts"] for x in items) - t0) // 3600 + 1
+    keep = nc_hours.page_hours(site, t0, int(n), page, span)
+    leads = (meta.get("pages") or {}).get(page) or meta.get("leads") or {}
+    out = []
+    for x in items:
+        if not keep[(x["ts"] - t0) // 3600]:
+            continue
+        use = (leads.get(str(x["lead"])) or {}).get("use", x.get("basis", "model"))
+        p = x["p"] if use == "model" or x.get("p_clim") is None else x["p_clim"]
+        out.append({"ts": x["ts"], "start": x["start"], "lead": x["lead"], "p": round(p, 3), "basis": use})
+    return out
+
+
+def nowcast_page_meta(meta: dict, page: str) -> dict:
+    """The model block one page shows: its own per-lead checks and how many answers fall on its hours."""
+    out = {k: v for k, v in meta.items() if k != "pages"}
+    if meta.get("pages", {}).get(page):
+        out["leads"] = meta["pages"][page]
+    out["page"] = page
+    out["page_truth"] = ((meta.get("truth") or {}).get("pages") or {}).get(page)
+    return out
 
 
 def _iso(ts) -> str | None:
@@ -247,6 +285,7 @@ def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, 
         if not cammod.active(c) and c.get("stream"):
             streams.setdefault(c.get("site_id"), []).append(c)
     nc_items, nc_meta = nowcast_items(conn)
+    nc_span = tuple(nc_meta.get("sea_span_h") or settings.scoring["sea"]["sunrise_window_h"])
     out: dict = {}
     overview = {**base, "notes": list(notes or []), "sources": sources, "phenomena": {}}
     for ph in ("FIRE_SR", "FIRE_SS", "SEA", "GLAZE"):
@@ -263,11 +302,8 @@ def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, 
                        "history": (history.get(site.id) or {}).get(ph, []), "links": site_links(site, streams)}
                 if ph in FIRE and its:
                     row["horizon_deg_at_sun"] = its[0].get("horizon_deg_at_sun")
-                if ph == "SEA":
-                    row["nowcast"] = nc_items.get(site.id, [])
-                elif ph == "GLAZE":   # 琉璃光 is a night scene: only the hours of its night windows
-                    night = {x["ts"] for x in its}
-                    row["nowcast"] = [x for x in nc_items.get(site.id, []) if x["ts"] in night]
+                if ph in ("SEA", "GLAZE"):   # 日出雲海: the hours around sunrise; 琉璃光: sunset to sunrise
+                    row["nowcast"] = nowcast_for_page(site, nc_items.get(site.id, []), nc_meta, ph, nc_span)
                 if not site.active:
                     missing.append(e.name)
                 regions[e.region].append(row)
@@ -279,7 +315,7 @@ def build_pages(conn, settings, now: int, notes: list[str] | None) -> dict[str, 
                    "accuracy": accuracy, "accuracy_family": fam, "no_terrain": missing,
                    "terrain_computed": terrain.get("computed_at_local")}
         if ph in ("SEA", "GLAZE"):
-            out[ph]["nowcast"] = nc_meta
+            out[ph]["nowcast"] = nowcast_page_meta(nc_meta, ph)
         ranked = []
         seen = set()
         for r in out[ph]["regions"]:

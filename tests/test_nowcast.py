@@ -197,8 +197,8 @@ def test_model_learns_persistence_and_reports_unseen_days():
     assert lead1["use"] == "model" and lead1["bss_range"][0] > 0 and lead1["l2"] in cfg["l2_grid"]
     assert m["leads"]["1"]["climatology"]["bss"] == 0.0
     X, _, _, _ = mdl.design(d, 1, None, np.array([d.hours - 2]))
-    p, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
-    assert used == "model"
+    p, pc, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
+    assert used == "model" and p.shape == pc.shape and not np.allclose(p, pc)
     now = d.st["cond"][:, d.hours - 2]
     assert np.all(p[now == 1] > p[now == 0].max() if (now == 0).any() and (now == 1).any() else True)
     strict = mdl.train(d, {**cfg, "leads": 1, "gate_min": 0.99}, log=lambda *_: None)   # skill too small to count
@@ -217,8 +217,42 @@ def test_without_signal_the_page_shows_climatology():
         assert lead["use"] == "clim", (h, lead["model"]["bss"], lead["bss_range"])
         assert lead["bss_range"][0] <= 0 and lead["l2"] in cfg["l2_grid"]
     X, _, _, _ = mdl.design(d, 1, None, np.array([d.hours - 2]))
-    p, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
-    assert used == "clim" and np.all((p > 0) & (p < 0.3))
+    p, pc, used = mdl.predict_lead(m, 1, X[:, 0, :], np.arange(len(d.sites)))
+    assert used == "clim" and np.all((pc > 0) & (pc < 0.3))
+
+
+def test_learns_from_chosen_hours_and_checks_each_page_on_its_own():
+    d = _synthetic(seed=2)
+    S, H = d.y.shape
+    hour = (d.h0 // 3600 + np.arange(H) + 8) % 24
+    night = np.broadcast_to((hour >= 17) | (hour <= 8), (S, H)).copy()
+    dawn = np.broadcast_to((hour >= 5) & (hour <= 8), (S, H)).copy()
+    dawn[1:] = False                                           # one spot only: few cases to check against
+    cfg = {**mdl.DEFAULTS, "leads": 2, "folds": 4, "min_pos": 5, "min_rows": 50, "boot": 200}
+    m = mdl.train(d, cfg, log=lambda *_: None, learn=night, pages={"GLAZE": night, "SEA": dawn})
+    one = m["leads"]["1"]
+    X0, y0, _, I = mdl.design(d, 1, None)
+    learnable = (~np.isnan(y0) & night[:, np.minimum(I + 1, H - 1)]).sum()
+    assert one["model"]["n"] <= learnable and one["model"]["n"] > 0.9 * learnable
+    assert one["pages"]["GLAZE"]["model"]["n"] == one["model"]["n"]          # the same hours, every spot
+    sea = one["pages"]["SEA"]
+    assert sea["model"]["n"] < one["model"]["n"] / 3
+    if sea["model"]["pos"] < cfg["gate_min_pos"]:
+        assert sea["use"] == "clim" and sea["why"] == "few" and sea["bss_range"] is None
+    assert one["pages"]["GLAZE"]["use"] in ("model", "clim") and m["pages"] == ["GLAZE", "SEA"]
+
+
+def test_page_hours_follow_sunrise_and_sunset():
+    from types import SimpleNamespace
+    from skyglow.nowcast import hours
+    site = SimpleNamespace(lat=24.05, lon=121.17, elev_m=2000.0, phenomena=["SEA", "GLAZE"], id="x")
+    t0 = timeutil.parse_iso("2026-12-08T00:00:00+08:00")
+    sea = hours.page_hours(site, t0, 24, "SEA", (-1, 2))
+    glaze = hours.page_hours(site, t0, 24, "GLAZE", (-1, 2))
+    assert list(np.flatnonzero(sea)) == [5, 6, 7, 8]           # sunrise about 06:20: 05:20-08:20
+    assert list(np.flatnonzero(glaze)) == [0, 1, 2, 3, 4, 5, 6] + list(range(17, 24))   # sunset about 17:10
+    learn, pages = hours.masks([site], ["x"], t0, 24, (-1, 2))
+    assert learn[0].sum() == 16 and pages["SEA"][0].sum() == 4 and pages["GLAZE"][0].sum() == 14
 
 
 def test_boot_bss_and_blocks():
@@ -302,8 +336,22 @@ def test_train_and_predict_from_the_database(settings, conn):
     rows = conn.execute("SELECT lead_h, p, basis FROM nowcast_pred WHERE site_id=? ORDER BY lead_h", (spot.id,)).fetchall()
     assert [r[0] for r in rows] == [1, 2, 3] and all(0 <= r[1] <= 1 for r in rows)
     assert all(r[2] in ("model", "clim") for r in rows)
+    assert conn.execute("SELECT COUNT(*) FROM nowcast_pred WHERE p_clim IS NULL").fetchone()[0] == 0
     items, meta = publish.nowcast_items(conn)
     assert meta["available"] and set(meta["leads"]) == {"1", "2", "3"} and items[spot.id][0]["lead"] == 1
     lead1 = meta["leads"]["1"]
     assert lead1["use"] in ("model", "clim") and items[spot.id][0]["basis"] == rows[0][2]
     assert sum(b["n"] for b in lead1["bins"]) == lead1["n"] and all("k" in b for b in lead1["bins"])
+    assert model["truth"]["learn"] < model["truth"]["station"]                 # daytime answers are not learned from
+    from skyglow.nowcast import hours
+    for page in [p for p in ("SEA", "GLAZE") if p in spot.phenomena]:
+        assert set(meta["pages"][page]) == {"1", "2", "3"}
+        shown = publish.nowcast_for_page(spot, items[spot.id], meta, page, (-1, 2))
+        t0 = items[spot.id][0]["ts"]
+        keep = hours.page_hours(spot, t0, 3, page, (-1, 2))
+        assert [x["ts"] for x in shown] == [x["ts"] for x in items[spot.id] if keep[(x["ts"] - t0) // 3600]]
+        for x in shown:
+            raw = next(r for r in items[spot.id] if r["ts"] == x["ts"])
+            want = raw["p"] if meta["pages"][page][str(x["lead"])]["use"] == "model" else raw["p_clim"]
+            assert x["p"] == round(want, 3) and x["basis"] == meta["pages"][page][str(x["lead"])]["use"]
+        assert publish.nowcast_page_meta(meta, page)["leads"] == meta["pages"][page]

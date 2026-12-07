@@ -215,13 +215,29 @@ function ncBandShort(lead, p) {
 }
 function ncBasis(x) { return x.basis === "clim" ? "平常機率" : "模型"; }
 function ncLevel(p) { return p === null || p === undefined ? 0 : p >= 0.6 ? 3 : p >= 0.3 ? 2 : p >= 0.15 ? 1 : 0; }
+function ncWindowText(page) {   // the hours each page cares about (skyglow.nowcast.hours)
+  if (page === "GLAZE") return "日落到日出";
+  const sp = (NC && NC.sea_span_h) || [-1, 2];
+  const part = (x) => (x < 0 ? `日出前 ${-x} 小時` : x > 0 ? `日出後 ${x} 小時` : "日出");
+  return `${part(Number(sp[0]))}到${part(Number(sp[1]))}`;
+}
+function ncFirstRun(xs) {   // the nearest stretch of consecutive hours: the coming sunrise, or tonight
+  const out = [];
+  for (const x of xs) {
+    if (out.length && x.ts - out[out.length - 1].ts > 3600) break;
+    out.push(x);
+  }
+  return out;
+}
 function ncSummary(sp, kind) {
-  const xs = (sp.nowcast || []).filter((x) => x.lead <= 6);
+  const xs = ncFirstRun(sp.nowcast || []);
   if (!xs.length) return null;
   const best = xs.reduce((a, x) => (x.p > a.p ? x : a), xs[0]);
+  const what = NC && NC.page === "GLAZE" ? "日落到日出" : "日出時段";
   return el("span", { class: "nc-sum", title: `提前 ${best.lead} 小時；${ncBasis(best)}；${ncBand(best.lead, best.p)}` },
-    el("span", { class: `chip l${ncLevel(best.p)} k-${kind}` }), "6 小時內雲海機率最高 ",
-    el("strong", {}, pctNc(best.p)), `（${hm(best.start)}${best.basis === "clim" ? "，平常機率" : ""}）`);
+    el("span", { class: `chip l${ncLevel(best.p)} k-${kind}` }), `${what}雲海機率最高 `,
+    el("strong", {}, pctNc(best.p)),
+    `（${dayWord(best.start.slice(0, 10))} ${hm(best.start)}${best.basis === "clim" ? "，平常機率" : ""}）`);
 }
 
 function hourCells(sp, kind) {
@@ -238,11 +254,11 @@ function hourCells(sp, kind) {
 function ncDetail(sp, ph) {
   const xs = sp.nowcast || [];
   if (!NC || !NC.available) return null;
-  if (!xs.length) return el("p", { class: "meta" }, "短時雲海機率：這一輪沒有這個點的機率（缺衛星或模式資料）。");
+  const win = ncWindowText(ph);
+  if (!xs.length) return el("p", { class: "meta" }, `短時雲海機率：這一輪沒有這個點${win}的機率（缺衛星或模式資料）。`);
   const kind = KIND[ph];
   return el("article", { class: "event nc" },
-    el("h4", {}, ph === "GLAZE" ? "今晚每小時：腳下有雲海的機率" : "接下來每小時：腳下有雲海的機率",
-      el("em", {}, `　${hm(NC.issue)} 用當時已有的資料算`)),
+    el("h4", {}, `${win}每小時：腳下有雲海的機率`, el("em", {}, `　${hm(NC.issue)} 用當時已有的資料算`)),
     el("div", { class: "hour-row" }, xs.map((x) => el("div", {
       class: x.basis === "clim" ? "clim" : null,
       title: `${hm(x.start)} 機率 ${pctNc(x.p)}（${ncBasis(x)}）；提前 ${x.lead} 小時；${ncBand(x.lead, x.p)}` },
@@ -253,8 +269,9 @@ function ncDetail(sp, ph) {
         el("td", {}, `${dayWord(x.start.slice(0, 10))} ${hm(x.start)}`, el("small", {}, ` +${x.lead}h`)),
         el("td", {}, pctNc(x.p), x.basis === "clim" ? el("small", {}, " 平常") : null),
         el("td", { class: "l" }, ncBandShort(x.lead, x.p))))))),
-    el("p", { class: "meta" }, "「平常」：這個提前量的模型還沒有明顯勝過「這個點、這個時段平常的機率」，所以顯示平常機率。",
-      "「0–2% 的 2293 次裡 10 次有」：同一個提前量、給 0–2% 的時候，驗證時共 2293 次，其中 10 次真的有雲海。"));
+    el("p", { class: "meta" }, `只列${win}的鐘點，驗證也只算這些鐘點。`,
+      "「平常」：這個提前量的模型還沒有明顯勝過「這個點、這個時段平常的機率」，或答案太少還不能驗證，所以顯示平常機率。",
+      "「0–2% 的 300 次裡 1 次有」：同一個提前量、給 0–2% 的時候，驗證時共 300 次，其中 1 次真的有雲海。"));
 }
 
 function detail(sp, ph) {
@@ -354,47 +371,57 @@ function nowcastSection(d, ph) {
   }
   const t = n.thresholds || {};
   const tr = n.truth || {};
+  const pt = n.page_truth || {};
   const pr = n.pairs || {};
+  const win = ncWindowText(ph);
   const leads = Object.entries(n.leads || {});
   const modelLeads = leads.filter(([, m]) => m.use === "model").map(([h]) => `${h}`);
+  const few = leads.length && leads.every(([, m]) => m.why === "few");
+  const minPos = n.gate_min_pos ?? 10;
   const num = (x, k) => (x === null || x === undefined ? "—" : Number(x).toFixed(k));
+  const shownAs = (m) => (m.use === "model" ? "模型" : m.why === "few" ? "平常（答案太少）" : "平常機率");
   const rows = leads.map(([h, m]) => el("tr", {},
-    el("td", {}, `${h} 小時`), el("td", {}, m.use === "model" ? "模型" : "平常機率"),
-    el("td", {}, `${m.days ?? "—"} / ${m.n}`), el("td", {}, m.pos),
-    el("td", {}, num(m.bss, 2)),
+    el("td", {}, `${h} 小時`), el("td", {}, shownAs(m)),
+    el("td", {}, `${m.days ?? "—"} / ${m.n ?? 0}`), el("td", {}, m.pos ?? 0),
+    el("td", {}, m.why === "few" ? "—" : num(m.bss, 2)),
     el("td", {}, m.bss_range ? `${num(m.bss_range[0], 2)} ～ ${num(m.bss_range[1], 2)}` : "—"),
-    el("td", {}, `${num(m.auc, 2)} / ${num(m.auc_clim, 2)}`),
-    el("td", {}, m.said), el("td", {}, m.said ? pct(m.hit) : "—"), el("td", {}, pct(m.caught))));
+    el("td", {}, m.why === "few" ? "—" : `${num(m.auc, 2)} / ${num(m.auc_clim, 2)}`),
+    el("td", {}, m.why === "few" ? "—" : m.said ?? 0), el("td", {}, m.said && m.why !== "few" ? pct(m.hit) : "—"),
+    el("td", {}, m.why === "few" ? "—" : pct(m.caught))));
   const untrusted = (pr.untrusted || []).map((x) => `${x.name}（${pct(x.wet)} 的小時下方站都在「雲裡」）`);
   const q = Math.round((n.gate_q ?? 0.1) * 100);
+  const status = few
+    ? `${win}的鐘點，過去有答案的只有 ${pt.n ?? "—"} 個點次、其中 ${pt.positive ?? 0} 個有雲海，少於 ${minPos} 個還不能驗證，每個提前量都顯示平常機率。`
+    : modelLeads.length
+      ? `只算${win}：${leads.length} 個提前量裡，用模型的是 ${modelLeads.join("、")} 小時；其餘顯示平常機率。`
+      : `只算${win}：${leads.length} 個提前量都還沒有明顯勝過平常機率，全部顯示平常機率。`;
   return el("section", { class: "accuracy nc" }, head,
+    el("p", { class: "meta" }, status,
+      few ? "" : `這一頁的點、${win}的鐘點：${pt.n ?? "—"} 個點次有答案，${pt.positive ?? 0} 個有雲海。`,
+      "資料變多後每晚重新訓練、重新判斷。"),
     el("p", { class: "meta" },
-      modelLeads.length
-        ? `目前 ${leads.length} 個提前量裡，用模型的是 ${modelLeads.join("、")} 小時；其餘顯示平常機率。`
-        : `目前 ${leads.length} 個提前量都還沒有明顯勝過平常機率，全部顯示平常機率。`,
-      `訓練資料只有 ${n.days} 天有答案、${tr.positive || 0} 個有雲海的小時，資料變多後每晚重新訓練、重新判斷。`),
-    el("p", { class: "meta" },
-      `每個點接下來 1–24 小時、每小時「腳下有雲海」的機率。輸入只用發布當下已有的資料：上下測站現況與最近幾小時的變化、`,
+      `每個點${win}、每小時「腳下有雲海」的機率（最多提前 24 小時）。輸入只用發布當下已有的資料：上下測站現況與最近幾小時的變化、`,
       `Himawari-9 衛星雲頂（上空有沒有高雲、腳下看不看得到雲）、當時已發布的 ${MODEL[n.nwp_model] || n.nwp_model || ""} 預報，`,
-      `以及這個點、這個時段平常的機率。每個提前量各一個邏輯迴歸模型；平常機率以外的輸入都加上懲罰，懲罰大小在訓練資料裡`,
-      `再做一次分段交叉驗證來挑（取和最佳值差不到一個標準誤、最保守的那個），資料少時模型會自己貼近平常機率。`),
+      `以及這個點、這個時段平常的機率。模型只從日出時段和日落到日出的鐘點學（白天不學），每個提前量各一個邏輯迴歸；`,
+      `平常機率以外的輸入都加上懲罰，懲罰大小在訓練資料裡再做一次分段交叉驗證來挑（取和最佳值差不到一個標準誤、最保守的那個），`,
+      `資料少時模型會自己貼近平常機率。`),
     el("p", { class: "meta" },
       `「有雲海」的判定：有人工回報或鏡頭判讀的時段用它們；其餘用上下測站——下方站濕度 ≥ ${t.down_rh}%、上方站 ≤ ${t.up_rh}%、`,
       `相差至少 ${t.rh_gap} 個百分點。下方站超過 ${Math.round((t.chronic || 0) * 100)}% 的小時都在「雲裡」的那組測站不拿來當答案`,
       untrusted.length ? `：${untrusted.join("、")}` : "", "。"),
     el("p", { class: "meta" },
       `資料期間 ${(n.period || [])[0] ? md(n.period[0]) : "—"}～${(n.period || [])[1] ? md(n.period[1]) : "—"}，其中 ${n.days} 天有答案；`,
-      `答案 ${tr.station || 0} 筆來自測站、${tr.camera || 0} 筆鏡頭、${tr.human || 0} 筆人工，其中 ${tr.positive || 0} 筆有雲海。`,
-      `下表全部來自「模型沒看過的日子」：有答案的日子切成 ${n.folds} 段，每段用其餘幾段訓練的模型來算。`,
-      `一個提前量要「明顯勝過平常機率」才用模型：把驗證的日子重抽 ${n.boot || 1000} 次，至少 ${100 - q}% 的情況 Brier 技術分數大於 0，`,
-      `而且技術分數至少 ${num(n.gate_min ?? 0.02, 2)}（差太少等於沒有差）。`,
+      `學習用的鐘點有 ${tr.learn ?? "—"} 個點次，${tr.learn_positive ?? "—"} 個有雲海（答案 ${tr.station || 0} 筆來自測站、${tr.camera || 0} 筆鏡頭、${tr.human || 0} 筆人工）。`,
+      `驗證只算這一頁的點、${win}的鐘點，全部來自「模型沒看過的日子」：有答案的日子切成 ${n.folds} 段，每段用其餘幾段訓練的模型來算。`,
+      `一個提前量要「明顯勝過平常機率」才用模型：至少 ${minPos} 個有雲海的答案可以對照，把驗證的日子重抽 ${n.boot || 1000} 次、`,
+      `至少 ${100 - q}% 的情況 Brier 技術分數大於 0，而且技術分數至少 ${num(n.gate_min ?? 0.02, 2)}（差太少等於沒有差）。`,
       `${n.trained_at ? `最近一次訓練 ${md(n.trained_at)} ${hm(n.trained_at)}。` : ""}`),
-    el("div", { class: "scroll" }, el("table", { class: "t" },
+    few ? null : el("div", { class: "scroll" }, el("table", { class: "t" },
       el("thead", {}, el("tr", {}, el("th", {}, "提前"), el("th", {}, "顯示"), el("th", {}, "驗證 天／次"), el("th", {}, "實際有雲海"),
         el("th", {}, "Brier 技術分數"), el("th", {}, `重抽 ${q}–${100 - q}% 範圍`), el("th", {}, "AUC 模型／平常"),
         el("th", {}, `模型說會有（≥${Math.round((t.hit_p || 0.5) * 100)}%）`), el("th", {}, "命中率"), el("th", {}, "抓到率"))),
       el("tbody", {}, rows))),
-    el("p", { class: "meta" }, "Brier 技術分數：模型和「只看這個點、這個時段平常的機率」相比，誤差少了幾成；0＝沒有比較好，負數＝更差。",
+    few ? null : el("p", { class: "meta" }, "Brier 技術分數：模型和「只看這個點、這個時段平常的機率」相比，誤差少了幾成；0＝沒有比較好，負數＝更差。",
       "AUC：0.5＝沒有鑑別力、1＝完美。命中率：模型說會有時，實際真的有的比例。抓到率：實際有雲海的時段，模型事先說會有的比例。",
       "每小時機率旁的「過去的命中」是同一個提前量、同一個機率區間在驗證時給過幾次、實際有幾次。樣本少的時候這些數字會大幅變動。"));
 }

@@ -27,10 +27,12 @@ differences): with little evidence the model stays at climatology instead of cha
 Checked with blocked cross-validation: the days that have answers are cut into `folds` consecutive blocks, each block
 is forecast by models fitted on the others (the penalty chosen again inside those, the spot rates counted again), and
 every number shown on the site comes from those forecasts of days the model had not seen. Climatology alone (the
-spot's rate and the hour of day, fitted the same way) is checked alongside. A lead shows the model only when it beats
-climatology in that check clearly and by enough to matter: the `gate_q` quantile of the Brier skill score, resampling
-whole days `boot` times, is above 0, and the skill score itself is at least `gate_min`. Otherwise the lead shows
-climatology and says so. The models in use are then fitted on all days.
+spot's rate and the hour of day, fitted the same way) is checked alongside. The model learns from the hours either page
+cares about (skyglow.nowcast.hours: around sunrise for 日出雲海, sunset to sunrise for 琉璃光), and each page is checked
+on its own hours at its own spots. On a page, a lead shows the model only when it beats climatology there clearly and
+by enough to matter: at least `gate_min_pos` hours with cloud sea to check against, the `gate_q` quantile of the Brier
+skill score (resampling whole days `boot` times) above 0, and the skill score itself at least `gate_min`. Otherwise
+the lead shows climatology and says why. The models in use are then fitted on all days.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ FEATURES = ("st_cond", "st_cond_1h", "st_cond_3h", "st_down_rh", "st_up_rh", "st
 CLIM = tuple(f for f in FEATURES if f.startswith("c_"))
 CLIM_IDX = [FEATURES.index(c) for c in CLIM]
 DEFAULTS = {"leads": 24, "folds": 5, "inner_folds": 4, "l2": 1.0, "l2_grid": [1, 3, 10, 30, 100, 300, 1000, 10000],
-            "boot": 1000, "gate_q": 0.1, "gate_min": 0.02, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
+            "boot": 1000, "gate_q": 0.1, "gate_min": 0.02, "gate_min_pos": 10, "lag_h": 5.5, "prior_n": 20.0, "min_rows": 400, "min_pos": 20,
             "bins": [0.0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 1.0001], "hit_p": 0.5, "recent_days": 60,
             "down_rh": 97.0, "up_rh": 80.0, "rh_gap": 15.0, "chronic": 0.35, "min_days": 7}
 
@@ -322,28 +324,51 @@ def _pack(w, mu, sd) -> dict:
             "std": [round(float(x), 6) for x in sd]}
 
 
-def train(d: Data, cfg: dict, log=print) -> dict:
+def gate(y: np.ndarray, p: np.ndarray, pc: np.ndarray, dv: np.ndarray, cfg: dict):
+    """("model" or "clim", resampled skill range, why not): the model only when it clearly beats climatology here."""
+    if int(y.sum()) < int(cfg["gate_min_pos"]):
+        return "clim", None, "few"
+    rng = boot_bss(y, p, pc, dv, int(cfg["boot"]), float(cfg["gate_q"]))
+    bc = float(np.mean((pc - y) ** 2))
+    skill = 1.0 - float(np.mean((p - y) ** 2)) / bc if bc > 0 else 0.0
+    if rng is not None and rng[0] > 0 and skill >= float(cfg["gate_min"]):
+        return "model", rng, None
+    return "clim", rng, "no_skill"
+
+
+def _checks(y, oof, oofc, dv, cfg) -> dict:
+    use, rng, why = gate(y, oof, oofc, dv, cfg)
+    return {"use": use, "bss_range": rng, "why": why, "days": int(len(np.unique(dv))),
+            "model": metrics(y, oof, oofc, cfg), "climatology": metrics(y, oofc, oofc, cfg)}
+
+
+def train(d: Data, cfg: dict, log=print, learn: np.ndarray | None = None, pages: dict | None = None) -> dict:
     """Per lead: blocked cross-validation (out-of-fold forecasts of the model and of climatology -> checks, and the
-    choice between them), then both fitted on everything. Returns the model (JSON-ready)."""
+    choice between them, overall and per page), then both fitted on everything. `learn` marks the (spot, hour)
+    answers to learn from, `pages` the ones each page is checked on (both: every answer). Returns the model."""
     S, H = d.y.shape
     leads = range(1, int(cfg["leads"]) + 1)
+    learn = np.ones((S, H), dtype=bool) if learn is None else learn
+    pages = pages or {}
     day_of_hour = (d.h0 + np.arange(H) * 3600 + 8 * 3600) // 86400          # local (UTC+8) calendar days
     recent_from = d.h0 + H * 3600 - int(cfg["recent_days"]) * 86400
     out = {"leads": {}, "features": list(FEATURES), "climatology": list(CLIM), "folds": int(cfg["folds"]),
            "lag_h": d.lag_h, "sites": d.sites, "period": [int(d.h0), int(d.h0 + (H - 1) * 3600)],
-           "gate_q": float(cfg["gate_q"]), "gate_min": float(cfg["gate_min"]), "boot": int(cfg["boot"])}
-    answered = np.unique(day_of_hour[(~np.isnan(d.y)).any(axis=0)])
+           "gate_q": float(cfg["gate_q"]), "gate_min": float(cfg["gate_min"]), "gate_min_pos": int(cfg["gate_min_pos"]),
+           "boot": int(cfg["boot"]), "pages": sorted(pages)}
+    answered = np.unique(day_of_hour[((~np.isnan(d.y)) & learn).any(axis=0)])
     out["days"] = int(len(answered))
     for h in leads:
         X0, y0, src0, I = design(d, h, None)
-        Srow, Irow = np.where(~np.isnan(y0))
-        if len(Srow) < cfg["min_rows"] or np.nansum(y0) < cfg["min_pos"]:
-            out["leads"][str(h)] = {"skipped": f"{len(Srow)} rows, {int(np.nansum(y0))} positive"}
+        tgt = np.minimum(I + h, H - 1)                                        # the forecast hour of each issue
+        Srow, Irow = np.where(~np.isnan(y0) & learn[:, tgt])
+        if len(Srow) < cfg["min_rows"] or y0[Srow, Irow].sum() < cfg["min_pos"]:
+            out["leads"][str(h)] = {"skipped": f"{len(Srow)} rows, {int(y0[Srow, Irow].sum())} positive"}
             continue
         y = y0[Srow, Irow]
         src = src0[Srow, Irow]
         Xr = X0[Srow, Irow, :]
-        dv = day_of_hour[np.minimum(I[Irow] + h, H - 1)]                   # the day of the forecast hour
+        dv = day_of_hour[tgt[Irow]]                                           # the day of the forecast hour
         fold, k = blocks(dv, int(cfg["folds"]))
         oof = np.full(len(y), np.nan)
         oofc = np.full(len(y), np.nan)
@@ -360,40 +385,40 @@ def train(d: Data, cfg: dict, log=print) -> dict:
             wc, muc, sdc = fit_logistic(Xf[tr][:, CLIM_IDX], y[tr], cfg["l2"])
             oofc[te] = predict(wc, muc, sdc, Xf[te][:, CLIM_IDX])
         ok = ~np.isnan(oof) & ~np.isnan(oofc)
-        rng_bss = boot_bss(y[ok], oof[ok], oofc[ok], dv[ok], int(cfg["boot"]), float(cfg["gate_q"])) if ok.any() else None
-        bc = float(np.mean((oofc[ok] - y[ok]) ** 2)) if ok.any() else 0.0
-        skill = 1.0 - float(np.mean((oof[ok] - y[ok]) ** 2)) / bc if bc > 0 else 0.0
-        use = "model" if rng_bss is not None and rng_bss[0] > 0 and skill >= float(cfg["gate_min"]) else "clim"
         lam = choose_l2(Xr, y, Srow, dv, S, cfg)
         Xa, rate = with_rate(Xr, y, Srow, Srow, S, cfg["prior_n"])
         w, mu, sd = fit_logistic(Xa, y, penalties(lam, cfg))
         wc, muc, sdc = fit_logistic(Xa[:, CLIM_IDX], y, cfg["l2"])
-        shown = oof if use == "model" else oofc
-        t_tgt = d.h0 + (I[Irow] + h) * 3600
+        overall = _checks(y[ok], oof[ok], oofc[ok], dv[ok], cfg)
+        shown = oof if overall["use"] == "model" else oofc
+        t_tgt = d.h0 + tgt[Irow] * 3600
         rec = ok & (t_tgt >= recent_from)
         checked = ok & (src >= 2)
         lead = {**_pack(w, mu, sd), "clim": _pack(wc, muc, sdc), "rate": [round(float(x), 5) for x in rate],
-                "l2": lam, "l2_folds": lams, "use": use, "bss_range": rng_bss, "days": int(len(np.unique(dv[ok]))),
-                "model": metrics(y[ok], oof[ok], oofc[ok], cfg),
-                "climatology": metrics(y[ok], oofc[ok], oofc[ok], cfg),
+                "l2": lam, "l2_folds": lams, **overall,
                 "recent": metrics(y[rec], shown[rec], oofc[rec], cfg),
-                "checked": metrics(y[checked], shown[checked], oofc[checked], cfg)}
+                "checked": metrics(y[checked], shown[checked], oofc[checked], cfg), "pages": {}}
+        for name, pm in pages.items():
+            sel = ok & pm[Srow, tgt[Irow]]
+            lead["pages"][name] = _checks(y[sel], oof[sel], oofc[sel], dv[sel], cfg)
         out["leads"][str(h)] = lead
         a = lead["model"]
+        per_page = " ".join(f"{n}:{v['use']}({v['model']['pos']}/{v['model']['n']})" for n, v in lead["pages"].items())
         log(f"lead {h:2d} h: n={a['n']} pos={a['pos']} days={lead['days']} AUC={a.get('auc')} (clim {a.get('auc_clim')}) "
-            f"BSS={a.get('bss')} range={rng_bss} -> {use}; penalty {lam:g} (folds {lams})")
+            f"BSS={a.get('bss')} range={lead['bss_range']} -> {lead['use']}; {per_page}; penalty {lam:g} (folds {lams})")
     return out
 
 
 def predict_lead(model: dict, h: int, X: np.ndarray, site_idx: np.ndarray):
-    """(probabilities, "model" or "clim") for lead `h`, or None when the lead has no model."""
+    """(model probabilities, climatology probabilities, the lead's overall choice) for lead `h`, or None when the lead
+    has no model. Each page picks one of the two by its own check (publish)."""
     lead = (model.get("leads") or {}).get(str(h))
     if not lead or "coef" not in lead:
         return None
     rate = np.asarray(lead["rate"], dtype=float)
     X = X.copy()
     X[:, FEATURES.index("c_logit")] = _logit(rate[site_idx])
+    p = predict(np.asarray(lead["coef"]), np.asarray(lead["mean"]), np.asarray(lead["std"]), X)
     c = lead.get("clim")
-    if lead.get("use") == "clim" and c:
-        return predict(np.asarray(c["coef"]), np.asarray(c["mean"]), np.asarray(c["std"]), X[:, CLIM_IDX]), "clim"
-    return predict(np.asarray(lead["coef"]), np.asarray(lead["mean"]), np.asarray(lead["std"]), X), "model"
+    pc = predict(np.asarray(c["coef"]), np.asarray(c["mean"]), np.asarray(c["std"]), X[:, CLIM_IDX]) if c else p
+    return p, pc, lead.get("use", "model")

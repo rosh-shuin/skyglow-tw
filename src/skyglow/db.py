@@ -83,7 +83,7 @@ SCHEMA = (
         origin TEXT NOT NULL, PRIMARY KEY (model, init_ts, site_id))""",
     """CREATE TABLE IF NOT EXISTS nowcast_pred (
         issue_time INTEGER NOT NULL, site_id TEXT NOT NULL, target_ts INTEGER NOT NULL, lead_h INTEGER NOT NULL,
-        p REAL NOT NULL, model_version TEXT NOT NULL, basis TEXT NOT NULL DEFAULT 'model',
+        p REAL NOT NULL, model_version TEXT NOT NULL, basis TEXT NOT NULL DEFAULT 'model', p_clim REAL,
         PRIMARY KEY (issue_time, site_id, target_ts))""",
     """CREATE INDEX IF NOT EXISTS ix_nowcast_pred_target ON nowcast_pred(target_ts)""",
 )
@@ -95,6 +95,7 @@ MIGRATIONS = (
     ("frame", "features", "TEXT"),
     ("frame", "phenomenon", "TEXT"),
     ("nowcast_pred", "basis", "TEXT NOT NULL DEFAULT 'model'"),   # 'model', or 'clim' where the model has not beaten it
+    ("nowcast_pred", "p_clim", "REAL"),          # climatology's probability; each page shows p or p_clim by its own check
 )
 
 

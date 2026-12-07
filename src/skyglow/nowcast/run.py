@@ -22,7 +22,7 @@ import numpy as np
 
 from .. import db, redact, timeutil
 from . import model as mdl
-from . import nwp, sat
+from . import hours, nwp, sat
 
 PHEN = ("SEA", "GLAZE")
 TRUTH_SOURCES = {"report": 3, "webcam_sea": 2, "webcam_glaze": 2}
@@ -247,12 +247,18 @@ def train(conn, settings, now: int, log=print) -> dict:
     if days < float(mcfg["min_days"]):
         return {"skipped": f"only {days:.1f} days of data (need {mcfg['min_days']})"}
     t0 = time.monotonic()
-    m = mdl.train(d, mcfg, log=log)
+    span = hours.sea_span(settings.scoring)
+    learn, pages = hours.masks(sites, d.sites, d.h0, d.hours, span)
+    m = mdl.train(d, mcfg, log=log, learn=learn, pages=pages)
+    m["sea_span_h"] = list(span)
     names = {s.id: s.name for s in sites}
     wet = d.st["wet"]
     m.update(trained_at=now, nwp_model=cfg["model"], seconds=round(time.monotonic() - t0, 1), runs=int(len(d.runs)),
              truth={"station": int((d.src == 1).sum()), "camera": int((d.src == 2).sum()),
-                    "human": int((d.src == 3).sum()), "positive": int(np.nansum(d.y))},
+                    "human": int((d.src == 3).sum()), "positive": int(np.nansum(d.y)),
+                    "learn": int((~np.isnan(d.y) & learn).sum()), "learn_positive": int(np.nansum(np.where(learn, d.y, 0))),
+                    "pages": {k: {"spots": int(v.any(axis=1).sum()), "n": int((~np.isnan(d.y) & v).sum()),
+                                  "positive": int(np.nansum(np.where(v, d.y, 0)))} for k, v in pages.items()}},
              pairs={"trusted": int(d.st["ok"].sum()),
                     "untrusted": [{"site_id": sid, "name": names.get(sid, sid), "wet": round(float(wet[i]), 3)}
                                   for i, sid in enumerate(d.sites) if not d.st["ok"][i] and not np.isnan(wet[i])],
@@ -298,12 +304,13 @@ def predict_now(conn, settings, now: int) -> dict:
         got = mdl.predict_lead(model, h, X[:, 0, :], sidx)
         if got is None:
             continue
-        p, used = got
+        p, pc, used = got
         basis[used] = basis.get(used, 0) + 1
         tgt = hour + h * 3600
         for k, sid in enumerate(ids):
             conn.execute("""INSERT OR REPLACE INTO nowcast_pred(issue_time, site_id, target_ts, lead_h, p, model_version,
-                basis) VALUES (?,?,?,?,?,?,?)""", (now, sid, tgt, h, round(float(p[k]), 4), version, used))
+                basis, p_clim) VALUES (?,?,?,?,?,?,?,?)""",
+                         (now, sid, tgt, h, round(float(p[k]), 4), version, used, round(float(pc[k]), 4)))
             n += 1
     sat_ts = conn.execute(f"SELECT MAX(ts) FROM nowcast_sat WHERE site_id IN ({','.join('?' * len(ids))})", ids).fetchone()[0]
     conn.commit()
